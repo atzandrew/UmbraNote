@@ -53,5 +53,5 @@ My Drive/UmbraNote/attachments/<image>.jpg    (notes link to ../attachments/<nam
 
 ## Status
 - Working on a real device: notes and pictures sync from phone to Drive.
-- Not yet checked: a Drive-side edit reaching the phone.
+- Checked on the real Drive (2026-12-02): edits from other devices reach the phone; pins sync between devices.
 - Known gaps: text fields use the deprecated `TextFieldValue` `BasicTextField` API (it still works); sync runs in-process (no WorkManager).
