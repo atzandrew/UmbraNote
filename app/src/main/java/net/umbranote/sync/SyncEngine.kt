@@ -182,7 +182,8 @@ class SyncEngine(
                         meta.driveId?.let { api.trash(it) }
                         store.purgeNote(meta.id)
                     }
-                    meta.driveId == null -> upload(meta)
+                    // A new note nobody has typed in yet stays local.
+                    meta.driveId == null -> if (store.read(meta.id).isNotBlank()) upload(meta)
                     r == null -> {
                         if (meta.dirty) {
                             store.update { idx -> idx.copy(notes = idx.notes.map { if (it.id == meta.id) it.copy(driveId = null, driveVersion = null, driveParent = null) else it }) }
