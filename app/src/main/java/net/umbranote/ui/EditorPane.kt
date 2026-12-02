@@ -1,5 +1,7 @@
 package net.umbranote.ui
 
+import androidx.compose.foundation.text.contextmenu.builder.item
+import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
@@ -108,88 +110,98 @@ fun EditorPane(vm: MainViewModel, idx: Index, wide: Boolean) {
         scope.launch { uris.forEach { u -> vm.importImage(u)?.let { current.value?.insertImage(it) } } }
     }
 
-    Column(
-        Modifier.fillMaxSize().statusBarsPadding()
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-            // Ctrl+V (or Shift+Insert) on a hardware keyboard pastes a copied picture. Text on the
-            // clipboard falls through to the text field as usual.
-            .onPreviewKeyEvent { e ->
-                val paste = e.type == KeyEventType.KeyDown &&
-                    ((e.isCtrlPressed && e.key == Key.V) || (e.isShiftPressed && e.key == Key.Insert))
-                if (paste && openId != null && clipHasImage) { pasteImages(); true } else false
-            },
-    ) {
-        // Top bar
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { if (vm.listVisible) { vm.flush(); vm.listVisible = false } else vm.showList() }) {
-                Icon(Icons.AutoMirrored.Outlined.ViewSidebar, "Show or hide notes", tint = c.accent)
-            }
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                AnimatedContent(meta?.modified?.let(::friendlyDate) ?: "", label = "date") { d ->
-                    Text(d, color = c.muted, fontSize = 13.sp)
+    // Pictures from the keyboard (its clipboard panel, image keyboards) go in at the cursor.
+    AcceptKeyboardImages(onImage = { u -> vm.importImage(u)?.let { current.value?.insertImage(it) } }) {
+        Column(
+            Modifier.fillMaxSize().statusBarsPadding()
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+            // "Paste image" in the text fields' long-press menu, when the clipboard holds a picture.
+            // Checked as the menu opens, so it never offers a paste that isn't there.
+            .appendTextContextMenuComponents {
+                if (openId != null && clipboardHasImageNow(context)) {
+                    item(key = PasteImageKey, label = "Paste image") { close(); pasteImages() }
                 }
             }
-            ComposeButton { vm.newNote(!wide) }
-            if (meta != null) NoteMenu(vm, idx, meta.id)
-        }
-
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-            AnimatedContent(
-                targetState = openId to (openId?.let { revs[it] } ?: 0),
-                transitionSpec = {
-                    val (id, rev) = targetState
-                    when {
-                        id != null && id == initialState.first -> fadeIn(tween(160)) togetherWith fadeOut(tween(100))
-                        id != null && id == vm.freshNoteId && rev == 0 ->
-                            (slideInVertically(spring(dampingRatio = 0.78f, stiffness = 380f)) { it / 6 } +
-                                scaleIn(spring(dampingRatio = 0.78f, stiffness = 380f), initialScale = 0.94f) +
-                                fadeIn(tween(200))) togetherWith
-                                (fadeOut(tween(110)) + scaleOut(tween(160), targetScale = 0.97f))
-                        // Old and new overlap for the whole fade, so there's no moment of empty page.
-                        else -> (fadeIn(tween(220)) + slideInVertically(tween(260)) { 24 }) togetherWith
-                            (fadeOut(tween(220)) + slideOutVertically(tween(260)) { -12 })
-                    }
+                // Ctrl+V (or Shift+Insert) on a hardware keyboard pastes a copied picture. Text on the
+                // clipboard falls through to the text field as usual.
+                .onPreviewKeyEvent { e ->
+                    val paste = e.type == KeyEventType.KeyDown &&
+                        ((e.isCtrlPressed && e.key == Key.V) || (e.isShiftPressed && e.key == Key.Insert))
+                    if (paste && openId != null && clipHasImage) { pasteImages(); true } else false
                 },
-                label = "note",
-            ) { (id, rev) ->
-                if (id == null) {
-                    EmptyEditor { vm.newNote(!wide) }
-                } else {
-                    val state = remember(id, rev) { EditorState(vm.noteText(id)) }
-                    if (id == vm.openNoteId) SideEffect { current.value = state }
-                    NoteEditor(
-                        state = state,
-                        autoFocus = id == vm.freshNoteId && rev == 0,
-                        onChange = { vm.onEdit(id, it) },
-                        resolveImage = { imageModel(it, vm.attachDir) },
-                    )
-                }
-            }
-        }
-
-        AnimatedVisibility(
-            visible = WindowInsets.isImeVisible && openId != null,
-            enter = slideInVertically(spring(dampingRatio = 0.8f, stiffness = 500f)) { it } + fadeIn(),
-            exit = slideOutVertically(tween(140)) { it } + fadeOut(tween(140)),
         ) {
-            FormatBar(
-                canPaste = clipHasImage,
-                onAction = { a ->
-                    val st = current.value ?: return@FormatBar
-                    when (a) {
-                        Fmt.Heading -> st.cycleHeading()
-                        Fmt.Bold -> st.wrap("**")
-                        Fmt.Italic -> st.wrap("*")
-                        Fmt.Strike -> st.wrap("~~")
-                        Fmt.Bullet -> st.toggleBullet()
-                        Fmt.Check -> st.toggleChecklist()
-                        Fmt.Table -> st.insertTable()
-                        Fmt.Image -> picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        Fmt.Paste -> pasteImages()
-                        Fmt.Hide -> focus.clearFocus()
+            // Top bar
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { if (vm.listVisible) { vm.flush(); vm.listVisible = false } else vm.showList() }) {
+                    Icon(Icons.AutoMirrored.Outlined.ViewSidebar, "Show or hide notes", tint = c.accent)
+                }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    AnimatedContent(meta?.modified?.let(::friendlyDate) ?: "", label = "date") { d ->
+                        Text(d, color = c.muted, fontSize = 13.sp)
                     }
-                },
-            )
+                }
+                ComposeButton { vm.newNote(!wide) }
+                if (meta != null) NoteMenu(vm, idx, meta.id)
+            }
+
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                AnimatedContent(
+                    targetState = openId to (openId?.let { revs[it] } ?: 0),
+                    transitionSpec = {
+                        val (id, rev) = targetState
+                        when {
+                            id != null && id == initialState.first -> fadeIn(tween(160)) togetherWith fadeOut(tween(100))
+                            id != null && id == vm.freshNoteId && rev == 0 ->
+                                (slideInVertically(spring(dampingRatio = 0.78f, stiffness = 380f)) { it / 6 } +
+                                    scaleIn(spring(dampingRatio = 0.78f, stiffness = 380f), initialScale = 0.94f) +
+                                    fadeIn(tween(200))) togetherWith
+                                    (fadeOut(tween(110)) + scaleOut(tween(160), targetScale = 0.97f))
+                            // Old and new overlap for the whole fade, so there's no moment of empty page.
+                            else -> (fadeIn(tween(220)) + slideInVertically(tween(260)) { 24 }) togetherWith
+                                (fadeOut(tween(220)) + slideOutVertically(tween(260)) { -12 })
+                        }
+                    },
+                    label = "note",
+                ) { (id, rev) ->
+                    if (id == null) {
+                        EmptyEditor { vm.newNote(!wide) }
+                    } else {
+                        val state = remember(id, rev) { EditorState(vm.noteText(id)) }
+                        if (id == vm.openNoteId) SideEffect { current.value = state }
+                        NoteEditor(
+                            state = state,
+                            autoFocus = id == vm.freshNoteId && rev == 0,
+                            onChange = { vm.onEdit(id, it) },
+                            resolveImage = { imageModel(it, vm.attachDir) },
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = WindowInsets.isImeVisible && openId != null,
+                enter = slideInVertically(spring(dampingRatio = 0.8f, stiffness = 500f)) { it } + fadeIn(),
+                exit = slideOutVertically(tween(140)) { it } + fadeOut(tween(140)),
+            ) {
+                FormatBar(
+                    canPaste = clipHasImage,
+                    onAction = { a ->
+                        val st = current.value ?: return@FormatBar
+                        when (a) {
+                            Fmt.Heading -> st.cycleHeading()
+                            Fmt.Bold -> st.wrap("**")
+                            Fmt.Italic -> st.wrap("*")
+                            Fmt.Strike -> st.wrap("~~")
+                            Fmt.Bullet -> st.toggleBullet()
+                            Fmt.Check -> st.toggleChecklist()
+                            Fmt.Table -> st.insertTable()
+                            Fmt.Image -> picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            Fmt.Paste -> pasteImages()
+                            Fmt.Hide -> focus.clearFocus()
+                        }
+                    },
+                )
+            }
         }
     }
 }
@@ -288,3 +300,9 @@ private fun clipboardImageUris(context: Context): List<Uri> {
     return (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
 }
 
+/** Key for the "Paste image" entry in the text long-press menu. */
+private object PasteImageKey
+
+/** True if the clipboard holds a picture right now (reads only its description, not the picture). */
+private fun clipboardHasImageNow(context: Context): Boolean =
+    context.getSystemService(ClipboardManager::class.java)?.primaryClipDescription?.hasMimeType("image/*") == true
