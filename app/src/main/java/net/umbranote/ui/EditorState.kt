@@ -126,6 +126,16 @@ class EditorState(markdown: String) {
 
     fun focusFirst() { blocks.firstOrNull { it is EBlock.Text || it is EBlock.Check }?.let(::focus) }
 
+    /** Cursor at [offset] (in the block's own text) and focus there. */
+    fun focusAt(b: EBlock, offset: Int) {
+        when (b) {
+            is EBlock.Text -> b.value = b.value.copy(selection = TextRange(offset.coerceIn(0, b.value.text.length)))
+            is EBlock.Check -> b.value = b.value.copy(selection = TextRange(offset.coerceIn(0, b.value.text.length)))
+            else -> return
+        }
+        focus(b)
+    }
+
     fun focusEnd() {
         val last = blocks.last() as EBlock.Text
         last.value = last.value.copy(selection = TextRange(last.value.text.length))

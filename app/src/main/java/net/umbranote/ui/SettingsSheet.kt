@@ -65,7 +65,7 @@ fun SettingsSheet(vm: MainViewModel) {
     }
     val systemDark = isSystemInDarkTheme()
 
-    ModalBottomSheet(onDismissRequest = { vm.settingsOpen = false }, containerColor = c.list) {
+    ModalBottomSheet(onDismissRequest = { vm.settingsOpen = false }, containerColor = c.glassStrong) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -81,7 +81,9 @@ fun SettingsSheet(vm: MainViewModel) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(
-                            Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(10.dp)).background(p.editor)
+                            Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(10.dp)).background(p.backdrop)
+                                .background(androidx.compose.ui.graphics.Brush.radialGradient(listOf(p.glows[0], p.glows[0].copy(alpha = 0f))))
+                                .background(p.glass)
                                 .border(if (sel) 2.dp else 1.dp, edge, RoundedCornerShape(10.dp)),
                             contentAlignment = Alignment.Center,
                         ) { Text("Aa", color = p.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }

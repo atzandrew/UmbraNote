@@ -42,21 +42,24 @@ class SyncEngine(
     val status: StateFlow<Status> = _status.asStateFlow()
 
     private val mutex = Mutex()
-    private val queued = AtomicBoolean(false)
-    private var delayed: Job? = null
+    /** Set when a run is wanted; the next run to take the mutex clears it. */
+    private val wanted = AtomicBoolean(false)
+    /** The debounce timer only. Runs are launched separately so a new request never cancels one. */
+    private var timer: Job? = null
     private var token: String? = null
     private var tokenAt = 0L
 
     /** Sync soon; repeated calls within [delayMs] collapse into one run. */
     fun requestSync(delayMs: Long = 0) {
         if (!settings.value.driveEnabled) return
-        delayed?.cancel()
-        delayed = scope.launch {
+        timer?.cancel()
+        timer = scope.launch {
             delay(delayMs)
-            if (!queued.compareAndSet(false, true)) return@launch
-            mutex.withLock {
-                queued.set(false)
-                run()
+            wanted.set(true)
+            // Not a child of the timer: cancelling the timer later must not stop a run midway.
+            scope.launch {
+                // A request made during a run waits for it, then runs once more to pick up its changes.
+                mutex.withLock { if (wanted.getAndSet(false)) run() }
             }
         }
     }
@@ -94,6 +97,9 @@ class SyncEngine(
             _status.value = Status.Done(System.currentTimeMillis())
         } catch (e: NeedsSignIn) {
             _status.value = Status.NeedsSignIn
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            _status.value = Status.Done(store.snapshot().lastSync)
+            throw e
         } catch (e: Exception) {
             Log.w("UmbraSync", "sync failed", e)
             _status.value = Status.Failed(e.message ?: e.javaClass.simpleName)

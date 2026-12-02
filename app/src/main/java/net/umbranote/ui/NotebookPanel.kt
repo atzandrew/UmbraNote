@@ -68,7 +68,7 @@ fun NotebookPanel(vm: MainViewModel, idx: Index, progress: Float) {
     var editing by remember { mutableStateOf<Notebook?>(null) }
     LaunchedEffect(vm.notebooksOpen) { if (!vm.notebooksOpen) adding = false }
 
-    Column(Modifier.fillMaxSize().background(c.panel).statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(top = 6.dp)) {
         Text(
             "Notebooks", color = c.text, fontSize = 28.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(start = 22.dp, top = 14.dp, bottom = 10.dp),
@@ -85,7 +85,7 @@ fun NotebookPanel(vm: MainViewModel, idx: Index, progress: Float) {
                         .animateItem()
                         .graphicsLayer { alpha = local; translationX = (1f - local) * -60.dp.toPx() }
                         .fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp)
-                        .clip(RoundedCornerShape(12.dp)).background(bg)
+                        .clip(RoundedCornerShape(8.dp)).background(bg)
                         .combinedClickable(onClick = { vm.selectNotebook(nb.id) }, onLongClick = { editing = nb })
                         .padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -100,7 +100,7 @@ fun NotebookPanel(vm: MainViewModel, idx: Index, progress: Float) {
                 Column(Modifier.animateItem()) {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp)
-                            .clip(RoundedCornerShape(12.dp)).clickable { adding = !adding }
+                            .clip(RoundedCornerShape(8.dp)).clickable { adding = !adding }
                             .padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

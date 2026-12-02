@@ -13,6 +13,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,6 +33,12 @@ import androidx.compose.ui.unit.min
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import net.umbranote.MainViewModel
 
+/** Space between floating panes and around the screen edge. */
+val Gap = 8.dp
+val PaneShape = RoundedCornerShape(12.dp)
+/** The notebooks window runs the full height of the left edge, so only its right side is rounded. */
+val SideShape = RoundedCornerShape(topEnd = 12.dp, bottomEnd = 12.dp)
+
 /** Shared spring for panels: quick, settles with a hint of overshoot. */
 fun <T> panelSpring() = spring<T>(dampingRatio = 0.86f, stiffness = 420f)
 
@@ -36,88 +48,92 @@ fun MainScreen(vm: MainViewModel) {
     val idx by vm.index.collectAsStateWithLifecycle()
     LaunchedEffect(idx) { vm.ensureNotebook(idx) }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(c.panel)) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        Backdrop()
         val wide = maxWidth >= 600.dp
-        val listW: Dp = if (wide) min(360.dp, maxWidth * 0.42f) else maxWidth * 0.88f
-        val panelW: Dp = min(320.dp, maxWidth * 0.8f)
+        val panelW: Dp = min(300.dp, maxWidth * 0.78f)
 
         // The springs overshoot a little past 0 and 1. Sizes, paddings and corner radii must not go
-        // negative (Compose throws), so the raw values only drive transforms; clamped copies drive the rest.
+        // negative (Compose throws), so only clamped values are used.
         val listRaw by animateFloatAsState(if (vm.listVisible) 1f else 0f, panelSpring(), label = "list")
         val bookRaw by animateFloatAsState(if (vm.notebooksOpen) 1f else 0f, panelSpring(), label = "books")
         val listP = listRaw.coerceIn(0f, 1f)
-        val bookP = bookRaw.coerceAtLeast(0f)
+        val bookP = bookRaw.coerceIn(0f, 1f)
 
         BackHandler(vm.notebooksOpen) { vm.notebooksOpen = false }
         BackHandler(!vm.notebooksOpen && !vm.listVisible) { vm.showList() }
 
-        // Everything except the notebook panel. Pushed aside and shrunk when that panel opens.
-        Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val s = 1f - 0.08f * bookP
-                    scaleX = s; scaleY = s
-                    translationX = panelW.toPx() * 0.72f * bookP
-                    shape = RoundedCornerShape(28.dp * bookP)
-                    clip = bookP > 0.001f
-                    shadowElevation = 24.dp.toPx() * bookP
-                }
-                .background(c.editor),
-        ) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .padding(start = if (wide) listW * listP else 0.dp)
-                    .graphicsLayer {
-                        if (!wide) { val s = 1f - 0.035f * listP; scaleX = s; scaleY = s }
-                    },
-            ) {
-                EditorPane(vm, idx, wide)
-            }
-            if (!wide && listP > 0.01f) {
-                Box(
-                    Modifier.fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.32f * listP))
-                        .clickable(remember { MutableInteractionSource() }, indication = null) {
-                            if (vm.openNoteId != null) vm.listVisible = false
-                        }
-                )
-            }
-            if (listP > 0.001f) {
-                Box(
-                    Modifier
-                        .width(listW)
-                        .fillMaxHeight()
-                        .graphicsLayer {
-                            translationX = -(1f - listP) * listW.toPx()
-                            shadowElevation = if (wide) 0f else 18.dp.toPx() * listP
-                        }
-                        .background(c.list),
-                ) {
-                    NoteListPane(vm, idx, wide)
-                }
-            }
-        }
-
+        // The notebooks window, flush with the whole left edge of the screen. It slides in from the
+        // left while the windows to its right slide over by the same distance, so its right edge
+        // stays against them: one strip moving in and out together, both ways.
         if (bookP > 0.001f) {
-            Box(
-                Modifier.fillMaxSize()
-                    .graphicsLayer { alpha = bookP }
-                    .background(Color.Black.copy(alpha = 0.18f))
-                    .clickable(remember { MutableInteractionSource() }, indication = null) { vm.notebooksOpen = false }
-            )
             Box(
                 Modifier
                     .width(panelW)
                     .fillMaxHeight()
-                    .align(Alignment.CenterStart)
-                    .graphicsLayer {
-                        translationX = -(1f - bookP) * panelW.toPx() * 0.6f
-                        alpha = bookP.coerceIn(0f, 1f)
-                    },
+                    .graphicsLayer { translationX = -(1f - bookP) * panelW.toPx() }
+                    // Solid, not glass: plain dark or white by theme.
+                    .clip(SideShape)
+                    .background(if (c.dark) (if (c.backdrop == Color.Black) Color.Black else Color(0xFF0F1116)) else Color.White),
             ) {
                 NotebookPanel(vm, idx, bookP)
+            }
+        }
+
+        BoxWithConstraints(
+            Modifier.fillMaxSize()
+                .graphicsLayer { translationX = panelW.toPx() * bookP }
+                // Panes float inside the system bars; the backdrop runs behind them edge to edge.
+                // The keyboard shrinks the panes too, so the editor pane ends above it.
+                .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.ime))
+                .padding(Gap),
+        ) {
+            val listW: Dp = if (wide) min(340.dp, maxWidth * 0.4f) else maxWidth * 0.82f
+
+            // One shape in two layers: a frosted shell at the back holds the note list; the editor is
+            // a mostly opaque sheet on top. Showing the list slides the sheet aside, so the list is
+            // uncovered from underneath it rather than sliding in over it.
+            val reveal = listW * listP
+            Box(Modifier.fillMaxSize().glass(PaneShape)) {
+                if (listP > 0.001f) {
+                    Box(
+                        Modifier
+                            .width(listW)
+                            .fillMaxHeight()
+                            // Drifts out from under the sheet a little behind it (parallax).
+                            .graphicsLayer {
+                                alpha = listP
+                                translationX = (1f - listP) * 56.dp.toPx()
+                            },
+                    ) {
+                        NoteListPane(vm, idx, wide)
+                    }
+                }
+            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    // Wide: the sheet gives up room and reflows. Narrow: it slides, partly off screen.
+                    .then(if (wide) Modifier.padding(start = reveal) else Modifier.graphicsLayer { translationX = reveal.toPx() })
+                    .glass(PaneShape, elevation = 26.dp, fill = c.paper),
+            ) {
+                EditorPane(vm, idx, wide)
+                if (!wide && listP > 0.01f) {
+                    Box(
+                        Modifier.fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.22f * listP))
+                            .clickable(remember { MutableInteractionSource() }, indication = null) {
+                                if (vm.openNoteId != null) vm.listVisible = false
+                            }
+                    )
+                }
+            }
+            // While the notebooks are open, a tap on the windows pushed aside closes them.
+            if (bookP > 0.001f) {
+                Box(
+                    Modifier.fillMaxSize()
+                        .clickable(remember { MutableInteractionSource() }, indication = null) { vm.notebooksOpen = false }
+                )
             }
         }
 

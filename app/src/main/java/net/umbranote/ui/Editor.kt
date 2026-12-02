@@ -69,6 +69,14 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -225,13 +233,30 @@ internal class MarkdownLook(
     }
 }
 
+/** Where a text field sits and how its drawn text maps back, so taps on blank page can place the cursor. */
+internal class TextHit {
+    var coords: LayoutCoordinates? = null
+    var layout: TextLayoutResult? = null
+    var mapping: OffsetMapping = OffsetMapping.Identity
+}
+
+@Composable
+private fun rememberTextHit(hits: MutableMap<Long, TextHit>, key: Long): TextHit {
+    val hit = remember(key) { TextHit() }
+    DisposableEffect(key) {
+        hits[key] = hit
+        onDispose { hits.remove(key) }
+    }
+    return hit
+}
+
 @Composable
 fun NoteEditor(
     state: EditorState,
     autoFocus: Boolean,
     onChange: (String) -> Unit,
     resolveImage: (String) -> Any,
-    modifier: Modifier = Modifier,
+    maxWidth: Dp = 760.dp,
 ) {
     val c = LocalUmbra.current
     val t = LocalUmbraType.current
@@ -252,8 +277,49 @@ fun NoteEditor(
     }
 
     val scroll = rememberScrollState()
+    val hits = remember(state) { HashMap<Long, TextHit>() }
+    val area = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    /** A tap on blank page (margins, gaps, below the text): cursor to the nearest text, keyboard up. */
+    fun tapAt(pos: Offset) {
+        val box = area[0] ?: return
+        val placed = state.blocks.mapNotNull { b ->
+            val h = hits[b.key] ?: return@mapNotNull null
+            val co = h.coords?.takeIf { it.isAttached } ?: return@mapNotNull null
+            val lay = h.layout ?: return@mapNotNull null
+            Triple(b, h, box.localBoundingBoxOf(co, clipBounds = false)) to lay
+        }
+        val below = placed.isEmpty() || pos.y > placed.last().first.third.bottom
+        if (below) {
+            state.focusEnd()
+        } else {
+            val (t, lay) = placed.minBy { (t, _) ->
+                val r = t.third
+                when { pos.y < r.top -> r.top - pos.y; pos.y > r.bottom -> pos.y - r.bottom; else -> 0f }
+            }
+            val (b, h, r) = t
+            val local = Offset(
+                (pos.x - r.left).coerceIn(0f, r.width),
+                (pos.y - r.top).coerceIn(0f, (r.height - 1f).coerceAtLeast(0f)),
+            )
+            state.focusAt(b, h.mapping.transformedToOriginal(lay.getOffsetForPosition(local)))
+        }
+        // The field may already have focus with the keyboard dismissed; focusing alone won't reopen it.
+        keyboard?.show()
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { area[0] = it }
+            // Text fields, pictures and tables handle their own taps; this only sees the rest.
+            .pointerInput(state) { detectTapGestures { tapAt(it) } },
+        contentAlignment = Alignment.TopCenter,
+    ) {
     Column(
-        modifier
+        Modifier
+            .widthIn(max = maxWidth)
             .fillMaxSize()
             .verticalScroll(scroll)
             .padding(horizontal = 22.dp)
@@ -264,18 +330,16 @@ fun NoteEditor(
         state.blocks.forEachIndexed { i, b ->
             androidx.compose.runtime.key(b.key) {
                 when (b) {
-                    is EBlock.Text -> TextBlock(state, b, base, isTitle = i == 0)
-                    is EBlock.Check -> CheckBlock(state, b, base)
+                    is EBlock.Text -> TextBlock(state, b, base, isTitle = i == 0, hit = rememberTextHit(hits, b.key))
+                    is EBlock.Check -> CheckBlock(state, b, base, hit = rememberTextHit(hits, b.key))
                     is EBlock.Image -> ImageBlock(state, b, resolveImage(b.src))
                     is EBlock.Table -> TableBlock(state, b, base)
                 }
             }
         }
-        // Tapping below the last line puts the cursor at the end.
-        Spacer(
-            Modifier.fillMaxWidth().height(240.dp)
-                .clickable(remember { MutableInteractionSource() }, indication = null) { state.focusEnd() }
-        )
+        // Room to scroll the last line up; taps here (and anywhere blank) go to tapAt.
+        Spacer(Modifier.fillMaxWidth().height(240.dp))
+    }
     }
 }
 
@@ -292,7 +356,7 @@ private fun rememberBlockFocus(state: EditorState, key: Long): FocusRequester {
 }
 
 @Composable
-private fun TextBlock(state: EditorState, b: EBlock.Text, base: TextStyle, isTitle: Boolean) {
+private fun TextBlock(state: EditorState, b: EBlock.Text, base: TextStyle, isTitle: Boolean, hit: TextHit) {
     val c = LocalUmbra.current
     val fr = rememberBlockFocus(state, b.key)
     val look = remember(c, base.fontSize, isTitle) { MarkdownLook(c, base.fontSize, isTitle) }
@@ -304,8 +368,10 @@ private fun TextBlock(state: EditorState, b: EBlock.Text, base: TextStyle, isTit
         textStyle = style,
         cursorBrush = SolidColor(c.accent),
         visualTransformation = look,
+        onTextLayout = { hit.layout = it; hit.mapping = look.filter(AnnotatedString(b.value.text)).offsetMapping },
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { hit.coords = it }
             .focusRequester(fr)
             .onFocusChanged { if (it.isFocused) { state.focusedKey = b.key; state.selectedImage = null } }
             .onPreviewKeyEvent { e ->
@@ -315,7 +381,7 @@ private fun TextBlock(state: EditorState, b: EBlock.Text, base: TextStyle, isTit
 }
 
 @Composable
-private fun CheckBlock(state: EditorState, b: EBlock.Check, base: TextStyle) {
+private fun CheckBlock(state: EditorState, b: EBlock.Check, base: TextStyle, hit: TextHit) {
     val c = LocalUmbra.current
     val fr = rememberBlockFocus(state, b.key)
     val textColor by animateColorAsState(if (b.checked) c.muted else c.text, tween(220), label = "checkText")
@@ -335,8 +401,10 @@ private fun CheckBlock(state: EditorState, b: EBlock.Check, base: TextStyle) {
             textStyle = base.copy(color = textColor, textDecoration = if (b.checked) TextDecoration.LineThrough else null),
             cursorBrush = SolidColor(c.accent),
             visualTransformation = look,
+            onTextLayout = { hit.layout = it; hit.mapping = look.filter(AnnotatedString(b.value.text)).offsetMapping },
             modifier = Modifier
                 .weight(1f)
+                .onGloballyPositioned { hit.coords = it }
                 .focusRequester(fr)
                 .onFocusChanged { if (it.isFocused) { state.focusedKey = b.key; state.selectedImage = null } }
                 .onPreviewKeyEvent { e ->
@@ -398,8 +466,8 @@ private fun ImageBlock(state: EditorState, b: EBlock.Image, model: Any) {
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 60.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .border(2.dp, outline, RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(8.dp))
+                .border(2.dp, outline, RoundedCornerShape(8.dp))
                 .graphicsLayer { this.alpha = alpha; val s = 0.97f + 0.03f * alpha; scaleX = s; scaleY = s }
                 .background(c.faint.copy(alpha = 0.06f))
                 .clickable { state.selectedImage = if (selected) null else b.key },

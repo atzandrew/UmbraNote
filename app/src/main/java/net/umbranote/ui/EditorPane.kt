@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
@@ -136,7 +137,6 @@ fun EditorPane(vm: MainViewModel, idx: Index, wide: Boolean) {
                         autoFocus = id == vm.freshNoteId && rev == 0,
                         onChange = { vm.onEdit(id, it) },
                         resolveImage = { imageModel(it, vm.store.attachDir) },
-                        modifier = Modifier.widthIn(max = 760.dp),
                     )
                 }
             }
@@ -182,8 +182,10 @@ private enum class Fmt(val icon: ImageVector, val label: String) {
 @Composable
 private fun FormatBar(onAction: (Fmt) -> Unit) {
     val c = LocalUmbra.current
-    Column(Modifier.fillMaxWidth().background(c.editor)) {
-        HorizontalDivider(color = c.faint)
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)
+            .glass(RoundedCornerShape(10.dp), elevation = 12.dp, strong = true),
+    ) {
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,

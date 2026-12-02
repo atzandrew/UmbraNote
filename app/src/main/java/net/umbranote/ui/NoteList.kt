@@ -13,6 +13,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
@@ -80,6 +81,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import net.umbranote.MainViewModel
 import net.umbranote.data.Index
 import net.umbranote.data.NoteMeta
@@ -111,6 +114,20 @@ fun NoteListPane(vm: MainViewModel, idx: Index, wide: Boolean) {
     val searching = vm.query.isNotBlank()
     val results = remember(idx, vm.query) { vm.store.search(vm.query) }
     val status by vm.syncStatus.collectAsStateWithLifecycle()
+    // The pull-to-refresh spinner is only for a pull the user made. Background syncs (app start,
+    // leaving a note, after edits) only show in the header icon.
+    // Anything Drive doesn't have yet. New notes nobody has typed in stay local, so they don't count.
+    val unsynced = remember(idx) {
+        idx.notes.any { it.deleted || (it.dirty && (it.driveId != null || vm.store.read(it.id).isNotBlank())) } ||
+            idx.notebooks.any { it.deleted || it.nameDirty || it.driveId == null }
+    }
+    var pulled by remember { mutableStateOf(false) }
+    LaunchedEffect(pulled) {
+        if (!pulled) return@LaunchedEffect
+        withTimeoutOrNull(3_000) { vm.syncStatus.first { it is SyncEngine.Status.Running } }
+        vm.syncStatus.first { it !is SyncEngine.Status.Running }
+        pulled = false
+    }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         // Header: notebook name opens the notebook panel.
@@ -136,15 +153,15 @@ fun NoteListPane(vm: MainViewModel, idx: Index, wide: Boolean) {
                     modifier = Modifier.padding(start = 4.dp).graphicsLayer { rotationZ = arrow },
                 )
             }
-            SyncIcon(status) { vm.syncNow() }
+            SyncIcon(status, unsynced) { vm.syncNow() }
             IconButton(onClick = { vm.settingsOpen = true }) { Icon(Icons.Outlined.Settings, "Settings", tint = c.muted) }
         }
 
         SearchField(vm.query, { vm.query = it })
 
         PullToRefreshBox(
-            isRefreshing = status is SyncEngine.Status.Running,
-            onRefresh = { vm.syncNow() },
+            isRefreshing = pulled,
+            onRefresh = { pulled = true; vm.syncNow() },
             modifier = Modifier.weight(1f),
         ) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
@@ -206,25 +223,65 @@ fun ComposeButton(onClick: () -> Unit) {
     }
 }
 
+/**
+ * Small, header-only sync state: a spinning arrow while syncing, a dotted cloud while local changes
+ * wait to go up, a solid cloud when everything is on Drive.
+ */
 @Composable
-private fun SyncIcon(status: SyncEngine.Status, onClick: () -> Unit) {
+private fun SyncIcon(status: SyncEngine.Status, unsynced: Boolean, onClick: () -> Unit) {
     val c = LocalUmbra.current
     val spin = remember { Animatable(0f) }
     val running = status is SyncEngine.Status.Running
     LaunchedEffect(running) {
-        if (running) while (true) { spin.snapTo(0f); spin.animateTo(-360f, androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.LinearEasing)) }
-        else spin.animateTo(0f)
+        if (running) while (true) {
+            spin.snapTo(0f)
+            spin.animateTo(-360f, androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.LinearEasing))
+        } else spin.animateTo(0f)
     }
-    val (icon, tint) = when (status) {
-        SyncEngine.Status.Off -> Icons.Outlined.CloudOff to c.muted.copy(alpha = 0.5f)
-        SyncEngine.Status.Running -> Icons.Outlined.Sync to c.accent
-        is SyncEngine.Status.Done -> Icons.Outlined.CloudDone to c.muted
-        is SyncEngine.Status.Failed, SyncEngine.Status.NeedsSignIn -> Icons.Outlined.ErrorOutline to Color(0xFFFF6961)
+    val state = when {
+        status == SyncEngine.Status.Off -> "off"
+        running -> "running"
+        status is SyncEngine.Status.Failed || status == SyncEngine.Status.NeedsSignIn -> "error"
+        unsynced -> "pending"
+        else -> "done"
     }
     IconButton(onClick = onClick) {
-        AnimatedContent(icon, transitionSpec = { scaleIn() + fadeIn() togetherWith scaleOut() + fadeOut() }, label = "syncIcon") { ic ->
-            Icon(ic, "Sync", tint = tint, modifier = Modifier.graphicsLayer { if (ic == Icons.Outlined.Sync) rotationZ = spin.value })
+        AnimatedContent(state, transitionSpec = { scaleIn() + fadeIn() togetherWith scaleOut() + fadeOut() }, label = "syncIcon") { st ->
+            when (st) {
+                "off" -> Icon(Icons.Outlined.CloudOff, "Sync off", tint = c.muted.copy(alpha = 0.5f))
+                "running" -> Icon(Icons.Outlined.Sync, "Syncing", tint = c.accent, modifier = Modifier.graphicsLayer { rotationZ = spin.value })
+                "error" -> Icon(Icons.Outlined.ErrorOutline, "Sync problem", tint = Color(0xFFFF6961))
+                "pending" -> DottedCloud(c.muted, Modifier.size(24.dp))
+                else -> Icon(Icons.Outlined.CloudDone, "Synced", tint = c.muted)
+            }
         }
+    }
+}
+
+/** Cloud outline drawn with a dashed stroke: "not on Drive yet". */
+@Composable
+private fun DottedCloud(color: Color, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier) {
+        val u = size.minDimension / 24f
+        fun circle(cx: Float, cy: Float, r: Float) = androidx.compose.ui.graphics.Path().apply {
+            addOval(androidx.compose.ui.geometry.Rect(androidx.compose.ui.geometry.Offset(cx * u, cy * u), r * u))
+        }
+        val base = androidx.compose.ui.graphics.Path().apply {
+            addRoundRect(androidx.compose.ui.geometry.RoundRect(3f * u, 11.5f * u, 21f * u, 19f * u, 3.75f * u, 3.75f * u))
+        }
+        val cloud = androidx.compose.ui.graphics.Path().apply {
+            op(base, circle(8.5f, 12.5f, 4f), androidx.compose.ui.graphics.PathOperation.Union)
+        }
+        val full = androidx.compose.ui.graphics.Path().apply {
+            op(cloud, circle(14f, 10.5f, 5.5f), androidx.compose.ui.graphics.PathOperation.Union)
+        }
+        drawPath(
+            full, color,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                width = 1.8f * u, cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(0.1f * u, 3.1f * u)),
+            ),
+        )
     }
 }
 
@@ -233,7 +290,9 @@ private fun SearchField(query: String, onQuery: (String) -> Unit) {
     val c = LocalUmbra.current
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(12.dp)).background(c.faint.copy(alpha = 0.6f))
+            // Recessed into the pane: darker than the glass (lighter on light themes), thin edge.
+            .clip(RoundedCornerShape(8.dp)).background(if (c.dark) Color.Black.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.55f))
+            .border(1.dp, c.edge.copy(alpha = c.edge.alpha * 0.5f), RoundedCornerShape(8.dp))
             .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -298,6 +357,7 @@ private fun NoteRow(
     var menu by remember { mutableStateOf(false) }
     var moveMenu by remember { mutableStateOf(false) }
     val bg by animateColorAsState(if (selected) c.selected else Color.Transparent, label = "rowBg")
+    val edgeCol by animateColorAsState(if (selected) c.accent.copy(alpha = 0.45f) else Color.Transparent, label = "rowEdge")
     val swipe = rememberSwipeToDismissBoxState()
     LaunchedEffect(swipe.currentValue) {
         if (swipe.currentValue == SwipeToDismissBoxValue.EndToStart) vm.deleteNote(n.id)
@@ -309,8 +369,10 @@ private fun NoteRow(
         modifier = modifier,
         backgroundContent = {
             val p = swipe.progress
+            // Rows are see-through now, so the red layer is only drawn while a swipe is under way.
+            if (swipe.dismissDirection != SwipeToDismissBoxValue.EndToStart) return@SwipeToDismissBox
             Box(
-                Modifier.fillMaxSize().padding(vertical = 2.dp).clip(RoundedCornerShape(14.dp))
+                Modifier.fillMaxSize().padding(vertical = 2.dp).clip(RoundedCornerShape(8.dp))
                     .background(Color(0xFFE5484D)).padding(end = 22.dp),
                 contentAlignment = Alignment.CenterEnd,
             ) {
@@ -323,8 +385,11 @@ private fun NoteRow(
     ) {
         Box {
             Row(
-                Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(14.dp))
-                    .background(c.list).background(bg)
+                Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                    .then(if (swipe.dismissDirection == SwipeToDismissBoxValue.EndToStart) Modifier.glass(RoundedCornerShape(8.dp), elevation = 0.dp, strong = true) else Modifier)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(bg)
+                    .border(1.dp, edgeCol, RoundedCornerShape(8.dp))
                     .combinedClickable(onClick = onClick, onLongClick = { menu = true })
                     .padding(horizontal = 14.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,

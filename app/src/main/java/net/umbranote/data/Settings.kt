@@ -10,8 +10,8 @@ enum class ThemeMode(val label: String) { System("Auto"), Light("Light"), Dark("
 enum class FontChoice(val label: String) { Sans("Sans"), Serif("Serif"), Mono("Mono") }
 
 val Accents = listOf(
+    Color(0xFF4293F5), // blue (default)
     Color(0xFFE8B04B), // amber
-    Color(0xFF0A84FF), // blue
     Color(0xFF30D158), // green
     Color(0xFFFF375F), // pink
     Color(0xFFBF5AF2), // purple
