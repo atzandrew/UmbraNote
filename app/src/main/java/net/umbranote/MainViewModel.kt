@@ -21,9 +21,9 @@ import net.umbranote.sync.DriveAuth
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val umbra = app as UmbraApp
-    val store = umbra.store
-    val settings = umbra.settings
-    val sync = umbra.sync
+    private val store = umbra.store
+    private val settings = umbra.settings
+    private val sync = umbra.sync
 
     val index = store.state
     val revisions = store.revisions
@@ -51,6 +51,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun notesIn(idx: Index, nb: String): List<NoteMeta> =
         idx.notes.filter { !it.deleted && it.notebookId == nb }.sortedByDescending { it.modified }
+
+    /** Notes whose text contains [query], newest first, each with a snippet around the match. */
+    fun search(query: String) = store.search(query)
+
+    /** True while something local hasn't reached Drive yet (shown as a dotted cloud). */
+    fun hasUnsynced(idx: Index) = store.hasUnsynced(idx)
+
+    fun noteText(id: String) = store.read(id)
+
+    /** The image file for an attachment name, and the folder they all live in. */
+    fun attachment(name: String) = store.attachment(name)
+    val attachDir get() = store.attachDir
 
     /** Keeps the selected notebook valid when sync removes it. */
     fun ensureNotebook(idx: Index) {

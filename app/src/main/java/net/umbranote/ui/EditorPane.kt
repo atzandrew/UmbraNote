@@ -17,7 +17,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,17 +34,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
+import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.FormatBold
 import androidx.compose.material.icons.outlined.FormatItalic
 import androidx.compose.material.icons.outlined.KeyboardHide
@@ -53,10 +50,6 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.StrikethroughS
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.TextFields
-import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -72,8 +65,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -162,13 +155,13 @@ fun EditorPane(vm: MainViewModel, idx: Index, wide: Boolean) {
                 if (id == null) {
                     EmptyEditor { vm.newNote(!wide) }
                 } else {
-                    val state = remember(id, rev) { EditorState(vm.store.read(id)) }
+                    val state = remember(id, rev) { EditorState(vm.noteText(id)) }
                     if (id == vm.openNoteId) SideEffect { current.value = state }
                     NoteEditor(
                         state = state,
                         autoFocus = id == vm.freshNoteId && rev == 0,
                         onChange = { vm.onEdit(id, it) },
-                        resolveImage = { imageModel(it, vm.store.attachDir) },
+                        resolveImage = { imageModel(it, vm.attachDir) },
                     )
                 }
             }
@@ -222,9 +215,9 @@ private fun FormatBar(canPaste: Boolean, onAction: (Fmt) -> Unit) {
         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)
             // One solid, grained surface: rounded, no outline, no sheen.
             .glass(
-                androidx.compose.foundation.shape.RoundedCornerShape(14.dp), elevation = 12.dp, lit = false,
+                RoundedCornerShape(14.dp), elevation = 12.dp, lit = false,
                 // A step lighter than the panes around it: lifted grey on dark themes, white on light.
-                fill = if (c.dark) androidx.compose.ui.graphics.lerp(c.glassStrong.copy(alpha = 1f), Color.White, 0.09f) else Color.White,
+                fill = if (c.dark) lerp(c.glassStrong.copy(alpha = 1f), Color.White, 0.09f) else Color.White,
             ),
     ) {
         // Equal slots across the full width, so every button fits; no sideways scrolling.
@@ -254,24 +247,15 @@ private fun EmptyEditor(onNew: () -> Unit) {
 private fun NoteMenu(vm: MainViewModel, idx: Index, noteId: String) {
     val c = LocalUmbra.current
     var open by remember { mutableStateOf(false) }
-    var move by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) { Icon(Icons.Outlined.MoreVert, "More", tint = c.accent) }
-        DropdownMenu(open, onDismissRequest = { open = false; move = false }) {
-            if (!move) {
-                DropdownMenuItem(text = { Text("Move to…") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null) }, onClick = { move = true })
-                DropdownMenuItem(
-                    text = { Text("Delete note", color = Color(0xFFE5484D)) },
-                    leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = Color(0xFFE5484D)) },
-                    onClick = { open = false; vm.deleteNote(noteId); vm.listVisible = true },
-                )
-            } else {
-                val note = idx.notes.firstOrNull { it.id == noteId }
-                idx.notebooks.filter { !it.deleted && it.id != note?.notebookId }.forEach { nb ->
-                    DropdownMenuItem(text = { Text(nb.name) }, onClick = { open = false; move = false; vm.moveNote(noteId, nb.id) })
-                }
-            }
-        }
+        NoteActionsMenu(
+            expanded = open, onDismiss = { open = false },
+            notebooks = idx.notebooks, currentNotebookId = idx.notes.firstOrNull { it.id == noteId }?.notebookId,
+            onMove = { vm.moveNote(noteId, it) },
+            onDelete = { vm.deleteNote(noteId); vm.listVisible = true },
+            deleteLabel = "Delete note",
+        )
     }
 }
 

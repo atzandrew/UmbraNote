@@ -43,11 +43,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
@@ -156,9 +156,10 @@ private fun NewNotebookField(onDone: (String) -> Unit) {
 
 @Composable
 private fun NotebookDialog(vm: MainViewModel, nb: Notebook, canDelete: Boolean, onDismiss: () -> Unit) {
+    val c = LocalUmbra.current
     var name by remember { mutableStateOf(nb.name) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val count = vm.store.snapshot().notes.count { it.notebookId == nb.id && !it.deleted }
+    val count = vm.index.value.notes.count { it.notebookId == nb.id && !it.deleted }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (confirmDelete) "Delete “${nb.name}”?" else "Notebook") },
@@ -167,12 +168,12 @@ private fun NotebookDialog(vm: MainViewModel, nb: Notebook, canDelete: Boolean, 
             else OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("Name") })
         },
         confirmButton = {
-            if (confirmDelete) TextButton(onClick = { vm.deleteNotebook(nb.id); onDismiss() }) { Text("Delete", color = Color(0xFFE5484D)) }
+            if (confirmDelete) TextButton(onClick = { vm.deleteNotebook(nb.id); onDismiss() }) { Text("Delete", color = c.danger) }
             else TextButton(onClick = { vm.renameNotebook(nb.id, name); onDismiss() }) { Text("Save") }
         },
         dismissButton = {
             Row {
-                if (!confirmDelete && canDelete) TextButton(onClick = { confirmDelete = true }) { Text("Delete…", color = Color(0xFFE5484D)) }
+                if (!confirmDelete && canDelete) TextButton(onClick = { confirmDelete = true }) { Text("Delete…", color = c.danger) }
                 TextButton(onClick = onDismiss) { Text("Cancel") }
             }
         },

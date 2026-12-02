@@ -2,58 +2,38 @@ package net.umbranote.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
-import kotlin.math.roundToInt
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlin.math.roundToInt
 import net.umbranote.MainViewModel
-
-/** Space between floating panes and around the screen edge. */
-val Gap = 8.dp
-val PaneShape = RectangleShape
-/** Things you pick (notes, notebooks, theme and font choices) keep soft corners; surfaces are square. */
-val OptionShape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
-/** The notebooks window runs the full height of the left edge, so only its right side is rounded. */
-val SideShape = RectangleShape
-
-/** Shared spring for panels: quick, settles with a hint of overshoot. */
-fun <T> panelSpring() = spring<T>(dampingRatio = 0.86f, stiffness = 420f)
-
-/**
- * The note list showing and hiding. Critically damped: it glides in and settles without any bounce,
- * slow enough to follow (about 0.45 s), and a tap mid-way reverses it from its current speed.
- */
-fun <T> sheetSpring() = spring<T>(dampingRatio = 1f, stiffness = 210f)
 
 /** The editor's lit edge when the list is hidden and the editor fills the screen. */
 private const val EDGE_WHEN_EXPANDED = 0.15f

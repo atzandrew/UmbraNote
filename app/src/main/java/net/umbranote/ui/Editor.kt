@@ -17,7 +17,8 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,9 +30,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -41,15 +41,15 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
@@ -59,6 +59,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -68,170 +69,26 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.unit.Dp
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import net.umbranote.data.Md
-import java.io.File
-
-/**
- * Styles Markdown and hides its syntax: heading, quote and inline markers (`#`, `>`, `**`, `*`, `_`,
- * `~~`, backticks) are dropped from what is drawn, and the offset mapping skips over them. The text
- * itself (and so the saved Markdown) keeps every character. Bullets show as "•".
- *
- * Where hidden markers collapse to one visible position, the cursor lands inside the formatting:
- * after an opening marker or line prefix, before a closing marker.
- */
-internal class MarkdownLook(
-    private val c: UmbraColors,
-    private val base: TextUnit,
-    private val titleLine: Boolean,
-    private val inlineOnly: Boolean = false,
-) : VisualTransformation {
-    private var lastIn: String? = null
-    private var lastOut: TransformedText? = null
-
-    override fun filter(text: AnnotatedString): TransformedText {
-        if (text.text == lastIn) return lastOut!!
-        return render(text.text).also { lastIn = text.text; lastOut = it }
-    }
-
-    fun render(src: String): TransformedText {
-        val n = src.length
-        val hidden = BooleanArray(n)
-        val after = BooleanArray(n) // hidden char whose collapsed position should map past it
-        val shownChars = src.toCharArray()
-        val spans = mutableListOf<Triple<SpanStyle, Int, Int>>()
-
-        fun hide(from: Int, to: Int, preferAfter: Boolean) {
-            for (k in from until to) { hidden[k] = true; after[k] = preferAfter }
-        }
-
-        var start = 0
-        src.split('\n').forEachIndexed { i, line ->
-            val end = start + line.length
-            if (!inlineOnly) {
-                val h = heading.find(line)
-                when {
-                    i == 0 && titleLine -> {
-                        spans += Triple(SpanStyle(fontSize = base * TITLE_SCALE, fontWeight = FontWeight.Bold), start, end)
-                        h?.let { hide(start, start + it.value.length, true) }
-                    }
-                    h != null -> {
-                        spans += Triple(SpanStyle(fontSize = base * headingScale(h.groupValues[1].length), fontWeight = FontWeight.Bold), start, end)
-                        hide(start, start + h.value.length, true)
-                    }
-                    quote.find(line) != null -> {
-                        val q = quote.find(line)!!
-                        hide(start, start + q.value.length, true)
-                        spans += Triple(SpanStyle(color = c.muted, fontStyle = FontStyle.Italic), start, end)
-                    }
-                    else -> {
-                        bullet.find(line)?.let {
-                            val at = start + it.groupValues[1].length
-                            shownChars[at] = '•'
-                            spans += Triple(SpanStyle(color = c.accent, fontWeight = FontWeight.Bold), at, at + 1)
-                        } ?: numbered.find(line)?.let {
-                            val at = start + it.groupValues[1].length
-                            spans += Triple(SpanStyle(color = c.accent), at, at + it.groupValues[2].length)
-                        }
-                    }
-                }
-            }
-            // Inline markers. Code first; its contents are literal. Then the rest, first match wins.
-            val claimed = BooleanArray(line.length)
-            code.findAll(line).forEach { m ->
-                val s = m.range.first; val e = m.range.last + 1
-                for (k in s until e) claimed[k] = true
-                hide(start + s, start + s + 1, true)
-                hide(start + e - 1, start + e, false)
-                spans += Triple(SpanStyle(fontFamily = FontFamily.Monospace, background = c.faint), start + s, start + e)
-            }
-            for ((re, len, st) in inline) re.findAll(line).forEach { m ->
-                val s = m.range.first; val e = m.range.last + 1
-                val markers = (s until s + len) + (e - len until e)
-                // Markers already used (by code or an earlier match) can't be reused.
-                if (markers.any { claimed[it] }) return@forEach
-                markers.forEach { claimed[it] = true }
-                hide(start + s, start + s + len, true)
-                hide(start + e - len, start + e, false)
-                spans += Triple(st, start + s, start + e)
-            }
-            start = end + 1
-        }
-
-        // Offset maps. o2t: every original offset to its drawn offset (hidden chars collapse).
-        val o2t = IntArray(n + 1)
-        var t = 0
-        for (o in 0..n) { o2t[o] = t; if (o < n && !hidden[o]) t++ }
-        val tLen = t
-        // t2o: leftmost original offset by default, i.e. before a hidden run ...
-        val t2o = IntArray(tLen + 1) { -1 }
-        for (o in 0..n) if (t2o[o2t[o]] == -1) t2o[o2t[o]] = o
-        // ... but past runs that end with an opening marker or line prefix.
-        var r = 0
-        while (r < n) {
-            if (!hidden[r]) { r++; continue }
-            var e = r
-            while (e < n && hidden[e]) e++
-            if (after[e - 1]) t2o[o2t[r]] = e
-            r = e
-        }
-
-        val shown = buildString(tLen) { for (o in 0 until n) if (!hidden[o]) append(shownChars[o]) }
-        val styled = buildAnnotatedString {
-            append(shown)
-            spans.forEach { (st, a, b) -> val ta = o2t[a]; val tb = o2t[b]; if (ta < tb) addStyle(st, ta, tb) }
-        }
-        val mapping = object : OffsetMapping {
-            override fun originalToTransformed(offset: Int) = o2t[offset.coerceIn(0, n)]
-            override fun transformedToOriginal(offset: Int) = t2o[offset.coerceIn(0, tLen)]
-        }
-        return TransformedText(styled, mapping)
-    }
-
-    companion object {
-        const val TITLE_SCALE = 1.55f
-        fun headingScale(level: Int) = when (level) { 1 -> 1.4f; 2 -> 1.25f; 3 -> 1.12f; else -> 1.04f }
-
-        private val heading = Regex("""^(#{1,6})\s""")
-        private val quote = Regex("""^>\s?""")
-        private val bullet = Regex("""^(\s*)([-*+])\s""")
-        private val numbered = Regex("""^(\s*)(\d+\.)\s""")
-        private val code = Regex("""`([^`]+)`""")
-        private val inline = listOf(
-            Triple(Regex("""\*\*(.+?)\*\*"""), 2, SpanStyle(fontWeight = FontWeight.Bold)),
-            Triple(Regex("""__(.+?)__"""), 2, SpanStyle(fontWeight = FontWeight.Bold)),
-            Triple(Regex("""~~(.+?)~~"""), 2, SpanStyle(textDecoration = TextDecoration.LineThrough)),
-            Triple(Regex("""(?<![*\w])\*(?![*\s])(.+?)(?<![*\s])\*(?![*\w])"""), 1, SpanStyle(fontStyle = FontStyle.Italic)),
-            Triple(Regex("""(?<![_\w])_(?![_\s])(.+?)(?<![_\s])_(?![_\w])"""), 1, SpanStyle(fontStyle = FontStyle.Italic)),
-        )
-    }
-}
 
 /** Where a text field sits and how its drawn text maps back, so taps on blank page can place the cursor. */
 internal class TextHit {
@@ -317,29 +174,29 @@ fun NoteEditor(
             .pointerInput(state) { detectTapGestures { tapAt(it) } },
         contentAlignment = Alignment.TopCenter,
     ) {
-    Column(
-        Modifier
-            .widthIn(max = maxWidth)
-            .fillMaxSize()
-            .verticalScroll(scroll)
-            .padding(horizontal = 22.dp)
-            .padding(top = 4.dp, bottom = 160.dp)
-            .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        state.blocks.forEachIndexed { i, b ->
-            androidx.compose.runtime.key(b.key) {
-                when (b) {
-                    is EBlock.Text -> TextBlock(state, b, base, isTitle = i == 0, hit = rememberTextHit(hits, b.key))
-                    is EBlock.Check -> CheckBlock(state, b, base, hit = rememberTextHit(hits, b.key))
-                    is EBlock.Image -> ImageBlock(state, b, resolveImage(b.src))
-                    is EBlock.Table -> TableBlock(state, b, base)
+        Column(
+            Modifier
+                .widthIn(max = maxWidth)
+                .fillMaxSize()
+                .verticalScroll(scroll)
+                .padding(horizontal = 22.dp)
+                .padding(top = 4.dp, bottom = 160.dp)
+                .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            state.blocks.forEachIndexed { i, b ->
+                androidx.compose.runtime.key(b.key) {
+                    when (b) {
+                        is EBlock.Text -> TextBlock(state, b, base, isTitle = i == 0, hit = rememberTextHit(hits, b.key))
+                        is EBlock.Check -> CheckBlock(state, b, base, hit = rememberTextHit(hits, b.key))
+                        is EBlock.Image -> ImageBlock(state, b, resolveImage(b.src))
+                        is EBlock.Table -> TableBlock(state, b, base)
+                    }
                 }
             }
+            // Room to scroll the last line up; taps here (and anywhere blank) go to tapAt.
+            Spacer(Modifier.fillMaxWidth().height(240.dp))
         }
-        // Room to scroll the last line up; taps here (and anywhere blank) go to tapAt.
-        Spacer(Modifier.fillMaxWidth().height(240.dp))
-    }
     }
 }
 
@@ -390,7 +247,7 @@ private fun CheckBlock(state: EditorState, b: EBlock.Check, base: TextStyle, hit
         AnimatedCheck(
             checked = b.checked,
             onToggle = { state.toggleCheck(b) },
-            modifier = Modifier.padding(top = with(androidx.compose.ui.platform.LocalDensity.current) {
+            modifier = Modifier.padding(top = with(LocalDensity.current) {
                 ((base.fontSize.toPx() * 1.2f - 22.dp.toPx()) / 2f).coerceAtLeast(0f).toDp()
             }),
         )

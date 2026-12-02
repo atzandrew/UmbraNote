@@ -1,9 +1,12 @@
 package net.umbranote.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -11,16 +14,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.material3.Typography
 import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
-import net.umbranote.R
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import net.umbranote.R
 import net.umbranote.data.Accents
 import net.umbranote.data.FontChoice
 import net.umbranote.data.Prefs
@@ -51,6 +53,8 @@ data class UmbraColors(
     /** Top-down sheen inside panes. */
     val sheen: Color = Color.Transparent,
     val shadow: Color = Color(0x55000000),
+    /** Destructive actions: delete buttons, the swipe-to-delete strip, error text. */
+    val danger: Color = Color(0xFFE5484D),
 )
 
 @Immutable
@@ -114,8 +118,8 @@ fun UmbraTheme(prefs: Prefs, content: @Composable () -> Unit) {
         surfaceContainerLow = c.glassStrong, onSurfaceVariant = c.muted, outline = c.muted, outlineVariant = c.faint,
     )
     val family = familyFor(prefs.font)
-    val sq = androidx.compose.foundation.shape.RoundedCornerShape(0.dp)
-    val square = androidx.compose.material3.Shapes(extraSmall = sq, small = sq, medium = sq, large = sq, extraLarge = sq)
+    val sq = RoundedCornerShape(0.dp)
+    val square = Shapes(extraSmall = sq, small = sq, medium = sq, large = sq, extraLarge = sq)
     // The chosen font applies to all text, not only notes: every Material text style uses it.
     MaterialTheme(colorScheme = scheme, shapes = square, typography = typographyIn(family)) {
         CompositionLocalProvider(

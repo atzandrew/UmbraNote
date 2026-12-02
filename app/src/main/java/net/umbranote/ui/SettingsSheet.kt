@@ -9,6 +9,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,25 +35,27 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.text.DateFormat
+import java.util.Date
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import net.umbranote.MainViewModel
 import net.umbranote.data.Accents
 import net.umbranote.data.FontChoice
 import net.umbranote.data.ThemeMode
 import net.umbranote.sync.SyncEngine
-import java.text.DateFormat
-import java.util.Date
-import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,7 +86,7 @@ fun SettingsSheet(vm: MainViewModel) {
                     ) {
                         Box(
                             Modifier.fillMaxWidth().height(46.dp).clip(OptionShape).background(p.backdrop)
-                                .background(androidx.compose.ui.graphics.Brush.radialGradient(listOf(p.glows[0], p.glows[0].copy(alpha = 0f))))
+                                .background(Brush.radialGradient(listOf(p.glows[0], p.glows[0].copy(alpha = 0f))))
                                 .background(p.glass)
                                 .border(if (sel) 2.dp else 1.dp, edge, OptionShape),
                             contentAlignment = Alignment.Center,
@@ -105,7 +108,7 @@ fun SettingsSheet(vm: MainViewModel) {
                             .drawBehind {
                                 val r = size.minDimension / 2f
                                 val ringPx = ring.toPx()
-                                if (ringPx > 0.5f) drawCircle(c.text, r - ringPx / 2f, style = androidx.compose.ui.graphics.drawscope.Stroke(ringPx))
+                                if (ringPx > 0.5f) drawCircle(c.text, r - ringPx / 2f, style = Stroke(ringPx))
                                 val gap = if (ringPx > 0.5f) 2.dp.toPx() else 0f
                                 drawCircle(col, r - ringPx - gap)
                             },
@@ -142,7 +145,7 @@ fun SettingsSheet(vm: MainViewModel) {
                 SyncEngine.Status.NeedsSignIn -> "Google needs you to sign in again."
             }
             Text(line, color = c.muted, fontSize = 14.sp)
-            vm.authError?.let { Text(it, color = Color(0xFFE5484D), fontSize = 14.sp) }
+            vm.authError?.let { Text(it, color = c.danger, fontSize = 14.sp) }
             Text(
                 "Notes are saved as Markdown files in My Drive › UmbraNote, one folder per notebook.",
                 color = c.muted, fontSize = 13.sp,
@@ -171,7 +174,7 @@ private fun Section(title: String) {
 @Composable
 private fun Choice(
     label: String, selected: Boolean, modifier: Modifier, family: FontFamily? = null,
-    size: androidx.compose.ui.unit.TextUnit = 13.sp, onClick: () -> Unit,
+    size: TextUnit = 13.sp, onClick: () -> Unit,
 ) {
     val c = LocalUmbra.current
     val bg by animateColorAsState(if (selected) c.accent else c.faint.copy(alpha = 0.5f), label = "choice")

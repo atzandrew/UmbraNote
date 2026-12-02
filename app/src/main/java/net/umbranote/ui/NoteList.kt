@@ -2,20 +2,23 @@ package net.umbranote.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -31,22 +34,15 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.CloudDone
-import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
-import androidx.compose.material.icons.outlined.EditNote
-import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Sync
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,17 +56,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -81,34 +80,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.ui.graphics.lerp
 import net.umbranote.MainViewModel
 import net.umbranote.data.Index
 import net.umbranote.data.NoteMeta
 import net.umbranote.sync.SyncEngine
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
-
-fun friendlyDate(ms: Long): String {
-    val z = ZoneId.systemDefault()
-    val dt = Instant.ofEpochMilli(ms).atZone(z)
-    val today = LocalDate.now(z)
-    return when (dt.toLocalDate()) {
-        today -> dt.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
-        today.minusDays(1) -> "Yesterday"
-        else -> if (dt.toLocalDate().isAfter(today.minusDays(7))) dt.format(DateTimeFormatter.ofPattern("EEEE"))
-        else dt.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT))
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -117,22 +94,18 @@ fun NoteListPane(vm: MainViewModel, idx: Index, wide: Boolean) {
     val book = idx.notebooks.firstOrNull { it.id == vm.notebookId }
     val notes = remember(idx, vm.notebookId) { vm.notesIn(idx, vm.notebookId) }
     val searching = vm.query.isNotBlank()
-    val results = remember(idx, vm.query) { vm.store.search(vm.query) }
+    val results = remember(idx, vm.query) { vm.search(vm.query) }
     val status by vm.syncStatus.collectAsStateWithLifecycle()
-    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val focusManager = LocalFocusManager.current
+    val unsynced = remember(idx) { vm.hasUnsynced(idx) }
     // The pull-to-refresh spinner is only for a pull the user made. Background syncs (app start,
     // leaving a note, after edits) only show in the header icon.
-    // Anything Drive doesn't have yet. New notes nobody has typed in stay local, so they don't count.
-    val unsynced = remember(idx) {
-        idx.notes.any { it.deleted || (it.dirty && (it.driveId != null || vm.store.read(it.id).isNotBlank())) } ||
-            idx.notebooks.any { it.deleted || it.nameDirty || it.driveId == null }
-    }
     var pulled by remember { mutableStateOf(false) }
 
     // When a note moves to the top (it was just edited), the list would otherwise keep the old top
     // row pinned, leaving the moved note above the visible area, which looks like it vanished.
     // Scroll smoothly up with it instead.
-    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val listState = rememberLazyListState()
     val topId = if (searching) null else notes.firstOrNull()?.id
     var lastTop by remember { mutableStateOf(topId) }
     LaunchedEffect(topId) {
@@ -160,8 +133,8 @@ fun NoteListPane(vm: MainViewModel, idx: Index, wide: Boolean) {
                 AnimatedContent(
                     book?.name ?: "",
                     transitionSpec = {
-                        (fadeIn(spring(stiffness = 500f)) + androidx.compose.animation.slideInVertically { it / 2 }) togetherWith
-                            (fadeOut() + androidx.compose.animation.slideOutVertically { -it / 2 })
+                        (fadeIn(spring(stiffness = 500f)) + slideInVertically { it / 2 }) togetherWith
+                            (fadeOut() + slideOutVertically { -it / 2 })
                     },
                     label = "bookName",
                 ) { name ->
@@ -229,96 +202,15 @@ fun NoteListPane(vm: MainViewModel, idx: Index, wide: Boolean) {
     }
 }
 
-/** New-note button with a small squash-and-spin on press. */
-@Composable
-fun ComposeButton(onClick: () -> Unit) {
-    val c = LocalUmbra.current
-    val scope = rememberCoroutineScope()
-    val pop = remember { Animatable(1f) }
-    val spin = remember { Animatable(0f) }
-    IconButton(onClick = {
-        scope.launch { pop.snapTo(0.78f); pop.animateTo(1f, spring(dampingRatio = 0.35f, stiffness = 700f)) }
-        scope.launch { spin.snapTo(-14f); spin.animateTo(0f, spring(dampingRatio = 0.4f, stiffness = 500f)) }
-        onClick()
-    }) {
-        Icon(
-            Icons.Outlined.EditNote, "New note", tint = c.accent,
-            modifier = Modifier.size(28.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value; rotationZ = spin.value },
-        )
-    }
-}
-
-/**
- * Small, header-only sync state: a spinning arrow while syncing, a dotted cloud while local changes
- * wait to go up, a solid cloud when everything is on Drive.
- */
-@Composable
-private fun SyncIcon(status: SyncEngine.Status, unsynced: Boolean, onClick: () -> Unit) {
-    val c = LocalUmbra.current
-    val spin = remember { Animatable(0f) }
-    val running = status is SyncEngine.Status.Running
-    LaunchedEffect(running) {
-        if (running) while (true) {
-            spin.snapTo(0f)
-            spin.animateTo(-360f, androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.LinearEasing))
-        } else spin.animateTo(0f)
-    }
-    val state = when {
-        status == SyncEngine.Status.Off -> "off"
-        running -> "running"
-        status is SyncEngine.Status.Failed || status == SyncEngine.Status.NeedsSignIn -> "error"
-        unsynced -> "pending"
-        else -> "done"
-    }
-    IconButton(onClick = onClick) {
-        AnimatedContent(state, transitionSpec = { scaleIn() + fadeIn() togetherWith scaleOut() + fadeOut() }, label = "syncIcon") { st ->
-            when (st) {
-                "off" -> Icon(Icons.Outlined.CloudOff, "Sync off", tint = c.muted.copy(alpha = 0.5f))
-                "running" -> Icon(Icons.Outlined.Sync, "Syncing", tint = c.accent, modifier = Modifier.graphicsLayer { rotationZ = spin.value })
-                "error" -> Icon(Icons.Outlined.ErrorOutline, "Sync problem", tint = Color(0xFFFF6961))
-                "pending" -> DottedCloud(c.muted, Modifier.size(24.dp))
-                else -> Icon(Icons.Outlined.CloudDone, "Synced", tint = c.muted)
-            }
-        }
-    }
-}
-
-/** Cloud outline drawn with a dashed stroke: "not on Drive yet". */
-@Composable
-private fun DottedCloud(color: Color, modifier: Modifier = Modifier) {
-    androidx.compose.foundation.Canvas(modifier) {
-        val u = size.minDimension / 24f
-        fun circle(cx: Float, cy: Float, r: Float) = androidx.compose.ui.graphics.Path().apply {
-            addOval(androidx.compose.ui.geometry.Rect(androidx.compose.ui.geometry.Offset(cx * u, cy * u), r * u))
-        }
-        val base = androidx.compose.ui.graphics.Path().apply {
-            addRoundRect(androidx.compose.ui.geometry.RoundRect(3f * u, 11.5f * u, 21f * u, 19f * u, 3.75f * u, 3.75f * u))
-        }
-        val cloud = androidx.compose.ui.graphics.Path().apply {
-            op(base, circle(8.5f, 12.5f, 4f), androidx.compose.ui.graphics.PathOperation.Union)
-        }
-        val full = androidx.compose.ui.graphics.Path().apply {
-            op(cloud, circle(14f, 10.5f, 5.5f), androidx.compose.ui.graphics.PathOperation.Union)
-        }
-        drawPath(
-            full, color,
-            style = androidx.compose.ui.graphics.drawscope.Stroke(
-                width = 1.8f * u, cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(0.1f * u, 3.1f * u)),
-            ),
-        )
-    }
-}
-
 @Composable
 private fun SearchField(query: String, onQuery: (String) -> Unit) {
     val c = LocalUmbra.current
-    val fr = remember { androidx.compose.ui.focus.FocusRequester() }
+    val fr = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     // Active: the box brightens and its border lightens. A short, even ease; nothing bounces.
     val k by animateFloatAsState(
         if (focused) 1f else 0f,
-        androidx.compose.animation.core.tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        tween(220, easing = FastOutSlowInEasing),
         label = "searchFocus",
     )
     val bg = if (c.dark) lerp(Color.Black.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f), k)
@@ -395,14 +287,12 @@ private fun NoteRow(
 ) {
     val c = LocalUmbra.current
     var menu by remember { mutableStateOf(false) }
-    var moveMenu by remember { mutableStateOf(false) }
-    // Selected: a dense accent fill with a border darker than the accent, so it reads as pressed in.
     // Selected: a solid card lifted by a soft drop shadow, no border. Dark themes use the theme's
     // darkest colour; light themes use pure white. The card is its own layer whose alpha fades the
     // fill and the shadow together, so no half-transparent fill shows a dark shadow through it.
     val sel by animateFloatAsState(
         if (selected) 1f else 0f,
-        androidx.compose.animation.core.tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        tween(240, easing = FastOutSlowInEasing),
         label = "rowSel",
     )
     val cardCol = if (c.dark) c.backdrop else Color.White
@@ -422,7 +312,7 @@ private fun NoteRow(
             if (swipe.dismissDirection != SwipeToDismissBoxValue.EndToStart) return@SwipeToDismissBox
             Box(
                 Modifier.fillMaxSize().padding(vertical = 2.dp).clip(OptionShape)
-                    .background(Color(0xFFE5484D)).padding(end = 22.dp),
+                    .background(c.danger).padding(end = 22.dp),
                 contentAlignment = Alignment.CenterEnd,
             ) {
                 Icon(
@@ -473,28 +363,17 @@ private fun NoteRow(
                 n.thumb?.let { t ->
                     Spacer(Modifier.width(10.dp))
                     AsyncImage(
-                        model = vm.store.attachment(t), contentDescription = null, contentScale = ContentScale.Crop,
+                        model = vm.attachment(t), contentDescription = null, contentScale = ContentScale.Crop,
                         modifier = Modifier.size(46.dp).clip(RectangleShape),
                     )
                 }
             }
-            DropdownMenu(menu, onDismissRequest = { menu = false; moveMenu = false }) {
-                if (!moveMenu) {
-                    DropdownMenuItem(
-                        text = { Text("Move to…") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null) },
-                        onClick = { moveMenu = true },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Delete", color = Color(0xFFE5484D)) },
-                        leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = Color(0xFFE5484D)) },
-                        onClick = { menu = false; vm.deleteNote(n.id) },
-                    )
-                } else {
-                    idx.notebooks.filter { !it.deleted && it.id != n.notebookId }.forEach { nb ->
-                        DropdownMenuItem(text = { Text(nb.name) }, onClick = { menu = false; moveMenu = false; vm.moveNote(n.id, nb.id) })
-                    }
-                }
-            }
+            NoteActionsMenu(
+                expanded = menu, onDismiss = { menu = false },
+                notebooks = idx.notebooks, currentNotebookId = n.notebookId,
+                onMove = { vm.moveNote(n.id, it) },
+                onDelete = { vm.deleteNote(n.id) },
+            )
         }
     }
 }
