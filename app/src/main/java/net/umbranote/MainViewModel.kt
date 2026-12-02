@@ -65,7 +65,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** True while something local hasn't reached Drive yet (shown as a dotted cloud). */
     fun hasUnsynced(idx: Index) = store.hasUnsynced(idx)
 
-    fun noteText(id: String) = store.read(id)
+    /** The note's text for the editor (front matter, such as the pin, left out). */
+    fun noteText(id: String) = store.body(id)
 
     /** The image file for an attachment name, and the folder they all live in. */
     fun attachment(name: String) = store.attachment(name)
@@ -112,7 +113,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun leaveCurrent() {
         flush()
         val id = openNoteId ?: return
-        if (store.read(id).isBlank()) store.deleteNote(id)
+        if (store.body(id).isBlank()) store.deleteNote(id)
         if (freshNoteId == id) freshNoteId = null
         if (store.note(id)?.dirty == true) sync.requestSync(LEAVE_SYNC_DELAY_MS)
     }

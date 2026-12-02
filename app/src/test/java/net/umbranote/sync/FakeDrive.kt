@@ -76,12 +76,9 @@ class FakeDrive : Drive {
         return DriveFile(n)
     }
 
-    override suspend fun setPinned(id: String, pinned: Boolean): DriveFile {
+    override suspend fun clearPinnedProperty(id: String) {
         writes++
-        val n = node(id)
-        n.pinned = pinned
-        n.version++ // Drive bumps the version for property changes too
-        return DriveFile(n)
+        node(id).apply { pinned = false; version++ } // Drive bumps the version for property changes too
     }
 
     override suspend fun trash(id: String) {
@@ -113,7 +110,8 @@ class FakeDrive : Drive {
     fun remoteRename(id: String, name: String) { node(id).apply { this.name = name; version++ } }
     fun remoteMove(id: String, to: Node) { node(id).apply { parents.clear(); parents.add(to.id); version++ } }
     fun remoteDelete(id: String) { node(id).trashed = true }
-    fun remotePin(id: String, pinned: Boolean) { node(id).apply { this.pinned = pinned; version++ } }
+    /** Pins a file the old way, as a Drive app property (from before pins moved into front matter). */
+    fun remoteLegacyPin(id: String) { node(id).apply { pinned = true; version++ } }
     /** Drive bumps versions on its own (e.g. after processing an upload) without changing content. */
     fun serverTouch(id: String) { node(id).version++ }
     fun remoteAddFile(parent: Node, name: String, bytes: ByteArray): Node = add(name, parent.id, MARKDOWN_MIME, bytes)

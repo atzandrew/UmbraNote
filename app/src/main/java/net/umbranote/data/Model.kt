@@ -33,10 +33,15 @@ data class NoteMeta(
     val dirty: Boolean = true,
     /** Deleted locally; trashed on Drive at the next sync. */
     val deleted: Boolean = false,
-    /** Shown at the top of its notebook. Kept on Drive as a file property, not in the text. */
+    /** Shown at the top of its notebook. Read from the file's front matter (`pinned: true`). */
     val pinned: Boolean = false,
-    /** [pinned] changed locally since the last sync. */
+    /** [pinned] changed locally since the last sync. Not an edit: [dirty] is only for the text. */
     val pinDirty: Boolean = false,
+    /**
+     * [Md.hash] of the note's text (front matter left out) as of the last sync. Lets sync tell a
+     * Drive change that only touched the front matter (say, a pin) from a real edit.
+     */
+    val syncedBody: String? = null,
 ) {
     /** The same note with no Drive copy: the next sync uploads it as a new file. */
     fun unlinked() = copy(driveId = null, driveVersion = null, driveParent = null)

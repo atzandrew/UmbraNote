@@ -96,7 +96,7 @@ class SyncPass(private val store: NoteStore, private val api: Drive) {
                     store.purgeNote(meta.id)
                 }
                 // A new note nobody has typed in yet stays local.
-                meta.driveId == null -> if (store.read(meta.id).isNotBlank()) upload(meta)
+                meta.driveId == null -> if (store.body(meta.id).isNotBlank()) upload(meta)
                 r == null -> {
                     if (meta.dirty) {
                         store.updateNote(meta.id) { it.unlinked() }
@@ -110,33 +110,18 @@ class SyncPass(private val store: NoteStore, private val api: Drive) {
                         if (r.md5 != null && meta.driveMd5 != null) r.md5 != meta.driveMd5
                         else r.version != meta.driveVersion
                     val parent = r.parents.firstOrNull { it in folderToBook } ?: continue
-                    syncPin(meta.id, r)
+                    // Pinned the old way (a Drive property): move the pin into the file.
+                    val m = if (r.pinned) movePinIntoFile(meta.id, r) else meta
                     when {
-                        remoteChanged && meta.dirty -> {
-                            val text = download(r)
-                            if (text == store.read(meta.id)) {
-                                // Same content on both sides: nothing to resolve.
-                                store.markUploaded(meta.id, r.id, r.version, r.md5, parent, r.name, meta.modified)
-                            } else {
-                                val lines = text.split("\n").toMutableList()
-                                val first = lines.indexOfFirst { it.isNotBlank() }.coerceAtLeast(0)
-                                lines[first] = lines[first].trimEnd() + " (conflict)"
-                                store.createNote(meta.notebookId, lines.joinToString("\n"))
-                                upload(meta, force = true)
-                            }
-                        }
-                        remoteChanged -> {
-                            val text = download(r)
-                            store.applyRemote(meta.id, text, r.version, r.md5, parent, r.name, folderToBook.getValue(parent))
-                        }
-                        meta.driveMd5 == null && r.md5 != null && !meta.dirty -> {
+                        remoteChanged -> merge(m, r, parent, folderToBook.getValue(parent))
+                        m.driveMd5 == null && r.md5 != null && !m.dirty && !m.pinDirty -> {
                             // Adopt the hash for notes synced before md5 was tracked.
-                            store.updateNote(meta.id) { it.copy(driveMd5 = r.md5, driveVersion = r.version) }
+                            store.updateNote(m.id) { it.copy(driveMd5 = r.md5, driveVersion = r.version) }
                         }
-                        meta.dirty -> upload(meta)
-                        parent != meta.driveParent -> {
+                        m.dirty || m.pinDirty -> upload(m)
+                        parent != m.driveParent -> {
                             // Moved to another notebook on Drive (version unchanged).
-                            store.updateNote(meta.id) { it.copy(notebookId = folderToBook.getValue(parent), driveParent = parent) }
+                            store.updateNote(m.id) { it.copy(notebookId = folderToBook.getValue(parent), driveParent = parent) }
                         }
                     }
                 }
@@ -146,23 +131,63 @@ class SyncPass(private val store: NoteStore, private val api: Drive) {
             if (id in seen) continue
             val parent = r.parents.firstOrNull { it in folderToBook } ?: continue
             val text = download(r)
-            store.importRemote(folderToBook.getValue(parent), text, r.id, r.version, r.md5, parent, r.name, System.currentTimeMillis(), r.pinned)
+            val noteId = store.importRemote(folderToBook.getValue(parent), text, r.id, r.version, r.md5, parent, r.name, System.currentTimeMillis())
+            if (r.pinned) movePinIntoFile(noteId, r) // goes up with the next pass
         }
     }
 
     /**
-     * A pin changed here goes up to Drive; otherwise Drive's pin (perhaps set on another device)
-     * is taken. Pins live in a file property, so neither side counts as a content edit.
+     * Drive's copy changed since the last sync. Only the note's text decides who changed what; the
+     * front matter (the pin) is merged on its own, so a pin on one side and an edit on the other
+     * never makes a conflict copy:
+     *  - Text not edited here: take Drive's file, keeping a pin changed here.
+     *  - Text edited on both sides, differently: keep both. This note keeps its text and goes up;
+     *    Drive's text becomes a new note titled "<title> (conflict)".
+     *  - Otherwise (Drive changed only its front matter, or both made the same edit): keep this
+     *    text under Drive's front matter, with the merged pin.
+     * The pin: one changed here since the last sync wins; otherwise Drive's.
      */
-    private suspend fun syncPin(id: String, r: DriveFile) {
-        val meta = store.note(id) ?: return
+    private suspend fun merge(meta: NoteMeta, r: DriveFile, parent: String, notebookId: String) {
+        val id = meta.id
+        val remoteText = download(r)
+        val remoteBody = Md.body(remoteText)
+        val localBody = store.body(id)
+        val pin = if (meta.pinDirty) meta.pinned else Md.isPinned(remoteText)
+        // Notes synced before the text's fingerprint was kept: assume Drive's text did change.
+        val remoteEdited = meta.syncedBody == null || Md.hash(remoteBody) != meta.syncedBody
         when {
-            meta.pinDirty -> {
-                if (r.pinned != meta.pinned) api.setPinned(r.id, meta.pinned)
-                store.updateNote(id) { it.copy(pinDirty = false) }
+            !meta.dirty -> {
+                store.applyRemote(id, remoteText, r.version, r.md5, parent, r.name, notebookId)
+                if (pin != Md.isPinned(remoteText)) {
+                    store.setPinned(id, pin)
+                    store.note(id)?.let { upload(it) }
+                }
             }
-            r.pinned != meta.pinned -> store.updateNote(id) { it.copy(pinned = r.pinned) }
+            remoteEdited && remoteBody != localBody -> {
+                val lines = remoteBody.split("\n").toMutableList()
+                val first = lines.indexOfFirst { it.isNotBlank() }.coerceAtLeast(0)
+                lines[first] = lines[first].trimEnd() + " (conflict)"
+                store.createNote(meta.notebookId, lines.joinToString("\n"))
+                store.setPinned(id, pin)
+                store.note(id)?.let { upload(it, force = true) }
+            }
+            else -> {
+                val merged = Md.withPinned(Md.split(remoteText).front + localBody, pin)
+                store.replaceQuietly(id, merged)
+                if (merged == remoteText) {
+                    store.markUploaded(id, r.id, r.version, r.md5, parent, r.name, meta.modified, merged)
+                } else {
+                    store.note(id)?.let { upload(it, force = true) }
+                }
+            }
         }
+    }
+
+    /** Moves a pin kept the old way (a Drive app property) into the note's front matter. */
+    private suspend fun movePinIntoFile(id: String, r: DriveFile): NoteMeta {
+        api.clearPinnedProperty(r.id)
+        store.setPinned(id, true)
+        return store.note(id)!!
     }
 
     private suspend fun download(r: DriveFile): String {
@@ -184,7 +209,7 @@ class SyncPass(private val store: NoteStore, private val api: Drive) {
 
     private suspend fun upload(stale: NoteMeta, force: Boolean = false) {
         val meta = store.note(stale.id) ?: return
-        if (!meta.dirty && !force && meta.driveId != null) return
+        if (!meta.dirty && !meta.pinDirty && !force && meta.driveId != null) return
         val nb = store.notebook(meta.notebookId) ?: return
         val parent = nb.driveId ?: return
         val text = store.read(meta.id)
@@ -210,11 +235,7 @@ class SyncPass(private val store: NoteStore, private val api: Drive) {
                 removeParent = if (moved) meta.driveParent else null,
             )
         }
-        store.markUploaded(meta.id, f.id, f.version, f.md5, parent, name, stamp)
-        // A new (or re-created) file starts unpinned on Drive.
-        val now = store.note(meta.id) ?: return
-        if (now.pinned != f.pinned) api.setPinned(f.id, now.pinned)
-        if (now.pinDirty) store.updateNote(meta.id) { it.copy(pinDirty = false) }
+        store.markUploaded(meta.id, f.id, f.version, f.md5, parent, name, stamp, text)
     }
 
     private fun uniqueName(meta: NoteMeta, parent: String): String {

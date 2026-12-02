@@ -80,14 +80,18 @@ class NoteStore(private val dir: File) {
         contents[id] = text
     }
 
+    /** The whole note file, front matter included (what goes to Drive). */
     fun read(id: String): String = contents[id] ?: ""
+
+    /** The note's text without its front matter: what the editor, the list and search see. */
+    fun body(id: String): String = Md.body(read(id))
 
     fun note(id: String): NoteMeta? = snapshot().notes.firstOrNull { it.id == id }
     fun notebook(id: String): Notebook? = snapshot().notebooks.firstOrNull { it.id == id }
 
     private fun NoteMeta.withText(text: String): NoteMeta {
-        val s = Md.summarize(text)
-        return copy(title = s.title, preview = s.preview, thumb = s.thumb)
+        val s = Md.summarize(Md.body(text))
+        return copy(title = s.title, preview = s.preview, thumb = s.thumb, pinned = Md.isPinned(text))
     }
 
     // ---- Notes -----------------------------------------------------------
@@ -100,12 +104,22 @@ class NoteStore(private val dir: File) {
         return meta
     }
 
-    /** Local edit from the editor. */
-    fun write(id: String, text: String) {
+    /** Local edit from the editor: [body] is the text without front matter, which stays as it is. */
+    fun write(id: String, body: String) {
+        val text = Md.split(read(id)).front + body
         if (contents[id] == text) return
         writeFile(id, text)
         val now = System.currentTimeMillis()
         updateNote(id) { it.withText(text).copy(modified = now, dirty = true) }
+    }
+
+    /**
+     * Replaces the note file without counting it as an edit (no new "modified" time, not dirty):
+     * for sync, when only the front matter changes.
+     */
+    fun replaceQuietly(id: String, text: String) {
+        writeFile(id, text)
+        updateNote(id) { it.withText(text) }
     }
 
     fun deleteNote(id: String) {
@@ -132,9 +146,16 @@ class NoteStore(private val dir: File) {
         update { it.copy(notes = it.notes + meta.unlinked().copy(notebookId = book, deleted = false, dirty = true)) }
     }
 
-    /** Pins or unpins a note; the next sync passes it on to Drive. Doesn't count as an edit. */
-    fun setPinned(id: String, pinned: Boolean) = updateNote(id) {
-        if (it.pinned == pinned) it else it.copy(pinned = pinned, pinDirty = true)
+    /**
+     * Pins or unpins a note: sets `pinned: true` in its front matter, or takes it out. Doesn't count
+     * as an edit (the note keeps its place among the others); the next sync passes it on.
+     */
+    fun setPinned(id: String, pinned: Boolean) {
+        val text = read(id)
+        val next = Md.withPinned(text, pinned)
+        if (next == text) return
+        writeFile(id, next)
+        updateNote(id) { it.withText(next).copy(pinDirty = true) }
     }
 
     fun moveNote(id: String, notebookId: String) = updateNote(id) {
@@ -214,37 +235,49 @@ class NoteStore(private val dir: File) {
 
     /** Content from Drive replaces the local copy (local copy was not dirty). */
     fun applyRemote(id: String, text: String, version: String, md5: String?, parent: String, name: String, notebookId: String) {
+        // Only a real change to the text counts as a newer edit; a front matter change (a pin) doesn't.
+        val edited = Md.body(text) != body(id)
         writeFile(id, text)
         updateNote(id) {
             it.withText(text).copy(
                 notebookId = notebookId, driveVersion = version, driveMd5 = md5, driveParent = parent, driveName = name,
-                dirty = false, modified = System.currentTimeMillis(),
+                dirty = false, pinDirty = false, syncedBody = Md.hash(Md.body(text)),
+                modified = if (edited) System.currentTimeMillis() else it.modified,
             )
         }
         _revisions.value = _revisions.value + (id to ((_revisions.value[id] ?: 0) + 1))
     }
 
+    /** A note found on Drive that isn't here yet. Returns its id. */
     fun importRemote(
         notebookId: String, text: String, driveId: String, version: String, md5: String?, parent: String, name: String,
-        modified: Long, pinned: Boolean = false,
-    ) {
+        modified: Long,
+    ): String {
         val meta = NoteMeta(
             id = newId(), notebookId = notebookId, created = modified, modified = modified,
             driveId = driveId, driveVersion = version, driveMd5 = md5, driveParent = parent, driveName = name, dirty = false,
-            pinned = pinned,
+            syncedBody = Md.hash(Md.body(text)),
         ).withText(text)
         writeFile(meta.id, text)
         update { it.copy(notes = it.notes + meta) }
+        return meta.id
     }
 
-    /** Marks an upload done. Stays dirty if the note changed while uploading. */
-    fun markUploaded(id: String, driveId: String, version: String, md5: String?, parent: String, name: String, uploadedModified: Long) =
-        updateNote(id) {
-            it.copy(
-                driveId = driveId, driveVersion = version, driveMd5 = md5, driveParent = parent, driveName = name,
-                dirty = it.dirty && it.modified != uploadedModified,
-            )
-        }
+    /**
+     * Marks [uploadedText] as what Drive now has. Stays dirty if the note was edited while uploading,
+     * and pin-dirty if its pin was changed meanwhile.
+     */
+    fun markUploaded(
+        id: String, driveId: String, version: String, md5: String?, parent: String, name: String,
+        uploadedModified: Long, uploadedText: String,
+    ) = updateNote(id) {
+        it.copy(
+            driveId = driveId, driveVersion = version, driveMd5 = md5, driveParent = parent, driveName = name,
+            dirty = it.dirty && it.modified != uploadedModified,
+            pinDirty = it.pinDirty && Md.isPinned(read(id)) != Md.isPinned(uploadedText),
+            syncedBody = Md.hash(Md.body(uploadedText)),
+        )
+    }
 
     // ---- Attachments -----------------------------------------------------
 
@@ -269,7 +302,7 @@ class NoteStore(private val dir: File) {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
         return snapshot().notes.filter { !it.deleted }.mapNotNull { n ->
-            val text = read(n.id)
+            val text = body(n.id)
             val i = text.indexOf(q, ignoreCase = true)
             if (i < 0) return@mapNotNull null
             val start = (text.lastIndexOf('\n', i).coerceAtLeast(0))
@@ -283,7 +316,7 @@ class NoteStore(private val dir: File) {
      * nobody has typed in stays local, so it doesn't count.
      */
     fun hasUnsynced(idx: Index = snapshot()): Boolean =
-        idx.notes.any { it.deleted || (it.pinDirty && it.driveId != null) || (it.dirty && (it.driveId != null || read(it.id).isNotBlank())) } ||
+        idx.notes.any { it.deleted || (it.pinDirty && it.driveId != null) || (it.dirty && (it.driveId != null || body(it.id).isNotBlank())) } ||
             idx.notebooks.any { it.deleted || it.nameDirty || it.driveId == null }
 
     companion object {

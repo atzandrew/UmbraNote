@@ -141,12 +141,10 @@ class DriveApi(
         return parse(call { it.url(url).patch(body) })
     }
 
-    override suspend fun setPinned(id: String, pinned: Boolean): DriveFile {
-        // A null value removes the property, so unpinned files carry nothing extra.
-        val body = buildJsonObject {
-            put("appProperties", buildJsonObject { put(PINNED, if (pinned) JsonPrimitive("true") else JsonNull) })
-        }
-        return parse(call { it.url("$base/$id?fields=$fileFields".toHttpUrl()).patch(body.toString().toRequestBody(JSON)) })
+    override suspend fun clearPinnedProperty(id: String) {
+        // A null value removes the property.
+        val body = buildJsonObject { put("appProperties", buildJsonObject { put(PINNED, JsonNull) }) }
+        call { it.url("$base/$id?fields=id".toHttpUrl()).patch(body.toString().toRequestBody(JSON)) }
     }
 
     override suspend fun trash(id: String) {
