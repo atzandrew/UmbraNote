@@ -110,6 +110,7 @@ class SyncPass(private val store: NoteStore, private val api: Drive) {
                         if (r.md5 != null && meta.driveMd5 != null) r.md5 != meta.driveMd5
                         else r.version != meta.driveVersion
                     val parent = r.parents.firstOrNull { it in folderToBook } ?: continue
+                    syncPin(meta.id, r)
                     when {
                         remoteChanged && meta.dirty -> {
                             val text = download(r)
@@ -145,7 +146,22 @@ class SyncPass(private val store: NoteStore, private val api: Drive) {
             if (id in seen) continue
             val parent = r.parents.firstOrNull { it in folderToBook } ?: continue
             val text = download(r)
-            store.importRemote(folderToBook.getValue(parent), text, r.id, r.version, r.md5, parent, r.name, System.currentTimeMillis())
+            store.importRemote(folderToBook.getValue(parent), text, r.id, r.version, r.md5, parent, r.name, System.currentTimeMillis(), r.pinned)
+        }
+    }
+
+    /**
+     * A pin changed here goes up to Drive; otherwise Drive's pin (perhaps set on another device)
+     * is taken. Pins live in a file property, so neither side counts as a content edit.
+     */
+    private suspend fun syncPin(id: String, r: DriveFile) {
+        val meta = store.note(id) ?: return
+        when {
+            meta.pinDirty -> {
+                if (r.pinned != meta.pinned) api.setPinned(r.id, meta.pinned)
+                store.updateNote(id) { it.copy(pinDirty = false) }
+            }
+            r.pinned != meta.pinned -> store.updateNote(id) { it.copy(pinned = r.pinned) }
         }
     }
 
@@ -195,6 +211,10 @@ class SyncPass(private val store: NoteStore, private val api: Drive) {
             )
         }
         store.markUploaded(meta.id, f.id, f.version, f.md5, parent, name, stamp)
+        // A new (or re-created) file starts unpinned on Drive.
+        val now = store.note(meta.id) ?: return
+        if (now.pinned != f.pinned) api.setPinned(f.id, now.pinned)
+        if (now.pinDirty) store.updateNote(meta.id) { it.copy(pinDirty = false) }
     }
 
     private fun uniqueName(meta: NoteMeta, parent: String): String {

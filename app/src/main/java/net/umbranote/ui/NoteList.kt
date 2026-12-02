@@ -1,5 +1,7 @@
 package net.umbranote.ui
 
+import kotlin.math.abs
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -112,6 +114,12 @@ fun NoteListPane(vm: MainViewModel, idx: Index, wide: Boolean, swipe: SwipeOpen)
     val c = LocalUmbra.current
     val book = idx.notebooks.firstOrNull { it.id == vm.notebookId }
     val notes = remember(idx, vm.notebookId) { vm.notesIn(idx, vm.notebookId) }
+    // With any notes pinned, the list splits into "Pinned" and "Notes" sections.
+    val entries: List<Any> = remember(notes) {
+        val (pinned, rest) = notes.partition { it.pinned }
+        if (pinned.isEmpty()) notes
+        else listOf<Any>(Section("Pinned")) + pinned + (if (rest.isEmpty()) emptyList() else listOf(Section("Notes")) + rest)
+    }
     val searching = vm.query.isNotBlank()
     val results = remember(idx, vm.query) { vm.search(vm.query) }
     val status by vm.syncStatus.collectAsStateWithLifecycle()
@@ -126,7 +134,8 @@ fun NoteListPane(vm: MainViewModel, idx: Index, wide: Boolean, swipe: SwipeOpen)
     // row pinned, leaving the moved note above the visible area, which looks like it vanished.
     // Scroll smoothly up with it instead.
     val listState = rememberLazyListState()
-    val topId = if (searching) null else notes.firstOrNull()?.id
+    // An edit moves a note to the top of its group; pinned notes sit above, so follow the first unpinned.
+    val topId = if (searching) null else (notes.firstOrNull { !it.pinned } ?: notes.firstOrNull())?.id
     var lastTop by remember { mutableStateOf(topId) }
     LaunchedEffect(topId) {
         if (topId != null && lastTop != null && topId != lastTop) {
@@ -193,7 +202,16 @@ fun NoteListPane(vm: MainViewModel, idx: Index, wide: Boolean, swipe: SwipeOpen)
                     }
                     if (results.isEmpty()) item { Empty("No matches") }
                 } else {
-                    items(notes, key = { it.id }) { n ->
+                    items(
+                        entries,
+                        key = { if (it is NoteMeta) it.id else "section:" + (it as Section).label },
+                        contentType = { it::class },
+                    ) { e ->
+                        if (e is Section) {
+                            SectionHeader(e.label, Modifier.animateItem())
+                            return@items
+                        }
+                        val n = e as NoteMeta
                         NoteRow(
                             vm, idx, n, selected = n.id == vm.openNoteId,
                             swipe = swipe,
@@ -337,13 +355,26 @@ private fun NoteRow(
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val reveal = with(LocalDensity.current) { DeleteReveal.toPx() }
-    /** How far the note has slid left (0 = closed, -reveal = open on the Delete button). */
+    /**
+     * How far the note has slid: left uncovers Delete (-reveal = open on it), right uncovers Pin
+     * (let go past halfway and it pins, then slides back).
+     */
     val slide = remember { Animatable(0f) }
-    val sliding by remember { derivedStateOf { slide.value < -0.5f } }
+    val deleteSide by remember { derivedStateOf { slide.value < -0.5f } }
+    val pinSide by remember { derivedStateOf { slide.value > 0.5f } }
+    val sliding = deleteSide || pinSide
     var width by remember { mutableIntStateOf(0) }
-    LaunchedEffect(open) { if (!open) slide.animateTo(0f, CloseSpring) }
-    /** 0 closed .. 1 open on the Delete button. */
-    val openness = { (-slide.value / reveal).coerceIn(0f, 1f) }
+    /**
+     * Settling back to rest from one side must not overshoot onto the other: that would flash the
+     * other side's button for a frame or two. So the spring is fenced at rest on the far side.
+     */
+    fun fenceAtRest() {
+        if (slide.value > 0f) slide.updateBounds(lowerBound = 0f, upperBound = null)
+        else slide.updateBounds(lowerBound = null, upperBound = 0f)
+    }
+    LaunchedEffect(open) { if (!open) { fenceAtRest(); slide.animateTo(0f, CloseSpring) } }
+    /** 0 at rest .. 1 slid a full button's width, either way. */
+    val openness = { (abs(slide.value) / reveal).coerceIn(0f, 1f) }
 
     fun delete() {
         haptics.performHapticFeedback(HapticFeedbackType.Confirm)
@@ -379,49 +410,65 @@ private fun NoteRow(
             .pointerInput(reveal) {
                 val tracker = VelocityTracker()
                 var raw = 0f
-                var armed = false
+                /** -1 past halfway to Delete, +1 past halfway to Pin, 0 neither. */
+                var armed = 0
+                fun armOf(x: Float) = when {
+                    x < -reveal / 2 -> -1
+                    x > reveal / 2 -> 1
+                    else -> 0
+                }
                 detectHorizontalDragGestures(
                     onDragStart = {
-                        slide.updateBounds(lowerBound = null)
-                        tracker.resetTracking(); raw = slide.value; armed = raw < -reveal / 2
+                        slide.updateBounds(lowerBound = null, upperBound = null)
+                        tracker.resetTracking(); raw = slide.value; armed = armOf(raw)
                     },
                     onDragEnd = {
                         val v = tracker.calculateVelocity().x
-                        // A quick flick decides on its own; otherwise it's where the note was let go.
-                        val opening = when {
+                        val x = slide.value
+                        // Pin side: past halfway, or a quick flick right, pins (unless flung back left).
+                        val pin = x > 0f && v > -FLICK && (x > reveal / 2 || v > FLICK)
+                        // Delete side: a quick flick decides on its own; otherwise where it was let go.
+                        val opening = !pin && when {
                             v < -FLICK -> true
                             v > FLICK -> false
-                            else -> slide.value < -reveal / 2
+                            else -> x < -reveal / 2
                         }
-                        // Let go after a rightward pull: the closing spring would overshoot left past
-                        // rest and flash the Delete side for a frame or two, so it stops at rest instead.
-                        slide.updateBounds(lowerBound = if (!opening && slide.value > 0f) 0f else null)
+                        if (pin) {
+                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                            vm.setPinned(n.id, !n.pinned)
+                        }
+                        if (!opening) fenceAtRest()
                         scope.launch {
                             slide.animateTo(if (opening) -reveal else 0f, if (opening) RowSpring else CloseSpring, initialVelocity = v)
                         }
                         onOpenChange(opening)
                     },
-                    onDragCancel = { scope.launch { slide.animateTo(0f, CloseSpring) }; onOpenChange(false) },
+                    onDragCancel = { fenceAtRest(); scope.launch { slide.animateTo(0f, CloseSpring) }; onOpenChange(false) },
                 ) { change, dx ->
                     change.consume()
                     tracker.addPosition(change.uptimeMillis, change.position)
                     raw += dx
-                    // Follows the finger to the button's width, then resists; rightwards barely gives.
+                    // Follows the finger to a button's width either way, then resists.
                     val shown = when {
-                        raw > 0f -> raw * 0.15f
+                        raw > reveal -> reveal + (raw - reveal) * 0.25f
                         raw < -reveal -> -reveal + (raw + reveal) * 0.25f
                         else -> raw
                     }
                     scope.launch { slide.snapTo(shown) }
-                    val nowArmed = raw < -reveal / 2
+                    val nowArmed = armOf(raw)
                     if (nowArmed != armed) {
                         armed = nowArmed
-                        if (nowArmed) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        if (nowArmed != 0) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                     }
                 }
             },
     ) {
-        if (sliding) DeleteBehind(
+        if (pinSide) PinBehind(
+            pinned = n.pinned,
+            progress = { (slide.value / reveal).coerceIn(0f, 1.5f) },
+            modifier = Modifier.matchParentSize(),
+        )
+        if (deleteSide) DeleteBehind(
             progress = openness, onDelete = ::delete,
             onPlaced = { if (open) swipe.deleteButton = it },
             modifier = Modifier.matchParentSize(),
@@ -493,6 +540,8 @@ private fun NoteRow(
                 notebooks = idx.notebooks, currentNotebookId = n.notebookId,
                 onMove = { vm.moveNote(n.id, it) },
                 onDelete = { vm.deleteNote(n.id) },
+                pinned = n.pinned,
+                onPin = { vm.setPinned(n.id, it) },
             )
         }
     }
@@ -531,6 +580,43 @@ private fun DeleteBehind(
         }
         }
     }
+}
+
+/**
+ * What a note uncovers when swiped right: Pin (or Unpin) in the accent colour. Let go past halfway
+ * and it happens; the label pops a little once it would.
+ */
+@Composable
+private fun PinBehind(pinned: Boolean, progress: () -> Float, modifier: Modifier = Modifier) {
+    val c = LocalUmbra.current
+    Box(modifier.background(c.accent), contentAlignment = Alignment.CenterStart) {
+        Row(
+            Modifier.width(DeleteReveal).graphicsLayer {
+                val p = progress()
+                alpha = p.coerceIn(0f, 1f)
+                val s = if (p > 0.5f) 1.08f else 0.8f + 0.2f * p.coerceIn(0f, 1f)
+                scaleX = s; scaleY = s
+            },
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.PushPin, null, tint = Color.White, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(if (pinned) "Unpin" else "Pin", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+/** A small heading in the note list ("Pinned", "Notes"). */
+private class Section(val label: String)
+
+@Composable
+private fun SectionHeader(label: String, modifier: Modifier = Modifier) {
+    val c = LocalUmbra.current
+    Text(
+        label, color = c.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+        modifier = modifier.fillMaxWidth().padding(start = 14.dp, top = 12.dp, bottom = 4.dp),
+    )
 }
 
 /** Width of the Delete button a note slides open onto. */

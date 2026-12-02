@@ -33,6 +33,10 @@ data class NoteMeta(
     val dirty: Boolean = true,
     /** Deleted locally; trashed on Drive at the next sync. */
     val deleted: Boolean = false,
+    /** Shown at the top of its notebook. Kept on Drive as a file property, not in the text. */
+    val pinned: Boolean = false,
+    /** [pinned] changed locally since the last sync. */
+    val pinDirty: Boolean = false,
 ) {
     /** The same note with no Drive copy: the next sync uploads it as a new file. */
     fun unlinked() = copy(driveId = null, driveVersion = null, driveParent = null)

@@ -5,6 +5,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -36,7 +37,7 @@ class DriveApi(
     private val json = Json { ignoreUnknownKeys = true }
     private val base = "https://www.googleapis.com/drive/v3/files"
     private val upload = "https://www.googleapis.com/upload/drive/v3/files"
-    private val fileFields = "id,name,mimeType,version,parents,md5Checksum"
+    private val fileFields = "id,name,mimeType,version,parents,md5Checksum,appProperties"
 
     private suspend fun call(build: (Request.Builder) -> Request.Builder): ByteArray = withContext(Dispatchers.IO) {
         var retried = false
@@ -65,6 +66,7 @@ class DriveApi(
         parents = o["parents"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList(),
         md5 = o["md5Checksum"]?.jsonPrimitive?.content,
         trashed = o["trashed"]?.jsonPrimitive?.booleanOrNull ?: false,
+        pinned = (o["appProperties"] as? JsonObject)?.get(PINNED)?.jsonPrimitive?.content == "true",
     )
 
     private fun q(s: String) = s.replace("\\", "\\\\").replace("'", "\\'")
@@ -139,6 +141,14 @@ class DriveApi(
         return parse(call { it.url(url).patch(body) })
     }
 
+    override suspend fun setPinned(id: String, pinned: Boolean): DriveFile {
+        // A null value removes the property, so unpinned files carry nothing extra.
+        val body = buildJsonObject {
+            put("appProperties", buildJsonObject { put(PINNED, if (pinned) JsonPrimitive("true") else JsonNull) })
+        }
+        return parse(call { it.url("$base/$id?fields=$fileFields".toHttpUrl()).patch(body.toString().toRequestBody(JSON)) })
+    }
+
     override suspend fun trash(id: String) {
         try {
             call { it.url("$base/$id?fields=id".toHttpUrl()).patch("""{"trashed":true}""".toRequestBody(JSON)) }
@@ -148,6 +158,7 @@ class DriveApi(
     }
 
     companion object {
+        private const val PINNED = "pinned"
         val JSON = "application/json; charset=UTF-8".toMediaType()
     }
 }

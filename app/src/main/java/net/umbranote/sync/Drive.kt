@@ -14,6 +14,8 @@ data class DriveFile(
     val md5: String? = null,
     /** In the bin. Only [Drive.get] can return such a file; folder listings leave them out. */
     val trashed: Boolean = false,
+    /** The note is pinned (an app property on the file, so the text stays plain Markdown). */
+    val pinned: Boolean = false,
 ) {
     val isFolder get() = mime == FOLDER_MIME
 }
@@ -36,6 +38,8 @@ interface Drive {
         id: String, name: String?, mime: String, bytes: ByteArray?,
         addParent: String? = null, removeParent: String? = null,
     ): DriveFile
+    /** Sets or clears the file's "pinned" property. Leaves its content alone. */
+    suspend fun setPinned(id: String, pinned: Boolean): DriveFile
     /** Moves to the bin; a file that's already gone is fine. */
     suspend fun trash(id: String)
 }

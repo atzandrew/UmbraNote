@@ -1,5 +1,6 @@
 package net.umbranote.ui
 
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.size
@@ -75,12 +76,19 @@ fun NoteActionsMenu(
     currentNotebookId: String?,
     onMove: (notebookId: String) -> Unit,
     onDelete: () -> Unit,
+    pinned: Boolean,
+    onPin: (Boolean) -> Unit,
     deleteLabel: String = "Delete",
 ) {
     val c = LocalUmbra.current
     var picking by remember { mutableStateOf(false) }
     DropdownMenu(expanded, onDismissRequest = { picking = false; onDismiss() }) {
         if (!picking) {
+            DropdownMenuItem(
+                text = { Text(if (pinned) "Unpin" else "Pin") },
+                leadingIcon = { Icon(Icons.Outlined.PushPin, null) },
+                onClick = { onDismiss(); onPin(!pinned) },
+            )
             DropdownMenuItem(
                 text = { Text("Move to…") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null) },
                 onClick = { picking = true },

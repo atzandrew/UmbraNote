@@ -49,8 +49,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var pending: Pair<String, String>? = null
     private var saveJob: Job? = null
 
+    /** A notebook's notes: pinned ones first, each group newest first. */
     fun notesIn(idx: Index, nb: String): List<NoteMeta> =
-        idx.notes.filter { !it.deleted && it.notebookId == nb }.sortedByDescending { it.modified }
+        idx.notes.filter { !it.deleted && it.notebookId == nb }
+            .sortedWith(compareByDescending<NoteMeta> { it.pinned }.thenByDescending { it.modified })
+
+    fun setPinned(id: String, pinned: Boolean) {
+        store.setPinned(id, pinned)
+        sync.requestSync(3_000)
+    }
 
     /** Notes whose text contains [query], newest first, each with a snippet around the match. */
     fun search(query: String) = store.search(query)

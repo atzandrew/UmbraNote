@@ -18,6 +18,7 @@ class FakeDrive : Drive {
         var bytes: ByteArray,
         var version: Int = 1,
         var trashed: Boolean = false,
+        var pinned: Boolean = false,
     ) {
         val text get() = bytes.decodeToString()
     }
@@ -32,6 +33,7 @@ class FakeDrive : Drive {
         n.id, n.name, n.mime, n.version.toString(), n.parents.toList(),
         md5 = if (n.mime == FOLDER_MIME) null else md5(n.bytes),
         trashed = n.trashed,
+        pinned = n.pinned,
     )
 
     private fun add(name: String, parent: String, mime: String, bytes: ByteArray): Node =
@@ -74,6 +76,14 @@ class FakeDrive : Drive {
         return DriveFile(n)
     }
 
+    override suspend fun setPinned(id: String, pinned: Boolean): DriveFile {
+        writes++
+        val n = node(id)
+        n.pinned = pinned
+        n.version++ // Drive bumps the version for property changes too
+        return DriveFile(n)
+    }
+
     override suspend fun trash(id: String) {
         writes++
         nodes[id]?.trashed = true
@@ -103,6 +113,7 @@ class FakeDrive : Drive {
     fun remoteRename(id: String, name: String) { node(id).apply { this.name = name; version++ } }
     fun remoteMove(id: String, to: Node) { node(id).apply { parents.clear(); parents.add(to.id); version++ } }
     fun remoteDelete(id: String) { node(id).trashed = true }
+    fun remotePin(id: String, pinned: Boolean) { node(id).apply { this.pinned = pinned; version++ } }
     /** Drive bumps versions on its own (e.g. after processing an upload) without changing content. */
     fun serverTouch(id: String) { node(id).version++ }
     fun remoteAddFile(parent: Node, name: String, bytes: ByteArray): Node = add(name, parent.id, MARKDOWN_MIME, bytes)

@@ -266,6 +266,8 @@ private fun NoteMenu(vm: MainViewModel, idx: Index, noteId: String) {
             notebooks = idx.notebooks, currentNotebookId = idx.notes.firstOrNull { it.id == noteId }?.notebookId,
             onMove = { vm.moveNote(noteId, it) },
             onDelete = { vm.deleteNote(noteId); vm.listVisible = true },
+            pinned = idx.notes.firstOrNull { it.id == noteId }?.pinned == true,
+            onPin = { vm.setPinned(noteId, it) },
             deleteLabel = "Delete note",
         )
     }

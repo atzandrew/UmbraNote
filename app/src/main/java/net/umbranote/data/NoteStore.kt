@@ -132,6 +132,11 @@ class NoteStore(private val dir: File) {
         update { it.copy(notes = it.notes + meta.unlinked().copy(notebookId = book, deleted = false, dirty = true)) }
     }
 
+    /** Pins or unpins a note; the next sync passes it on to Drive. Doesn't count as an edit. */
+    fun setPinned(id: String, pinned: Boolean) = updateNote(id) {
+        if (it.pinned == pinned) it else it.copy(pinned = pinned, pinDirty = true)
+    }
+
     fun moveNote(id: String, notebookId: String) = updateNote(id) {
         if (it.notebookId != notebookId) it.copy(notebookId = notebookId, dirty = true) else it
     }
@@ -219,10 +224,14 @@ class NoteStore(private val dir: File) {
         _revisions.value = _revisions.value + (id to ((_revisions.value[id] ?: 0) + 1))
     }
 
-    fun importRemote(notebookId: String, text: String, driveId: String, version: String, md5: String?, parent: String, name: String, modified: Long) {
+    fun importRemote(
+        notebookId: String, text: String, driveId: String, version: String, md5: String?, parent: String, name: String,
+        modified: Long, pinned: Boolean = false,
+    ) {
         val meta = NoteMeta(
             id = newId(), notebookId = notebookId, created = modified, modified = modified,
             driveId = driveId, driveVersion = version, driveMd5 = md5, driveParent = parent, driveName = name, dirty = false,
+            pinned = pinned,
         ).withText(text)
         writeFile(meta.id, text)
         update { it.copy(notes = it.notes + meta) }
@@ -274,7 +283,7 @@ class NoteStore(private val dir: File) {
      * nobody has typed in stays local, so it doesn't count.
      */
     fun hasUnsynced(idx: Index = snapshot()): Boolean =
-        idx.notes.any { it.deleted || (it.dirty && (it.driveId != null || read(it.id).isNotBlank())) } ||
+        idx.notes.any { it.deleted || (it.pinDirty && it.driveId != null) || (it.dirty && (it.driveId != null || read(it.id).isNotBlank())) } ||
             idx.notebooks.any { it.deleted || it.nameDirty || it.driveId == null }
 
     companion object {

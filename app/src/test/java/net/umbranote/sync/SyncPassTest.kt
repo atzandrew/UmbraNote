@@ -191,6 +191,73 @@ class SyncPassTest {
         assertEquals("Draft\nidea", fileOf(id).text)
     }
 
+    // ---- Pins -----------------------------------------------------------------
+
+    @Test fun aPinGoesUpWithoutTouchingTheText() {
+        val id = note("Shopping\nmilk")
+        sync()
+        val before = fileOf(id).text
+        store.setPinned(id, true)
+        assertTrue(store.hasUnsynced())
+        sync()
+        assertTrue(fileOf(id).pinned)
+        assertEquals(before, fileOf(id).text)
+        assertFalse(meta(id).pinDirty)
+        assertFalse(meta(id).dirty)
+        val writes = drive.writes
+        sync()
+        assertEquals("nothing more to do", writes, drive.writes)
+    }
+
+    @Test fun aNewNotePinnedBeforeItsFirstSyncArrivesPinned() {
+        val id = note("Draft\nidea")
+        store.setPinned(id, true)
+        sync()
+        assertTrue(fileOf(id).pinned)
+        assertFalse(meta(id).pinDirty)
+    }
+
+    @Test fun aPinFromAnotherDeviceArrives() {
+        val id = note("Shopping\nmilk")
+        sync()
+        drive.remotePin(fileOf(id).id, true)
+        sync()
+        assertTrue(meta(id).pinned)
+        assertFalse(meta(id).dirty)
+        drive.remotePin(fileOf(id).id, false)
+        sync()
+        assertFalse(meta(id).pinned)
+    }
+
+    @Test fun aLocalPinWinsOverDrive() {
+        val id = note("Shopping\nmilk")
+        sync()
+        drive.remotePin(fileOf(id).id, true)
+        store.setPinned(id, true)
+        store.setPinned(id, false) // changed here since the last sync: this side decides
+        sync()
+        assertFalse(fileOf(id).pinned)
+        assertFalse(meta(id).pinned)
+    }
+
+    @Test fun aPinnedNoteOnDriveImportsPinned() {
+        sync()
+        val f = drive.remoteAddNote(folder("Notes"), "Plans.md", "Plans\nsoon")
+        drive.remotePin(f.id, true)
+        sync()
+        assertTrue(notesNamed("Plans").single().pinned)
+    }
+
+    @Test fun aPinnedNoteKeepsItsPinThroughAnEdit() {
+        val id = note("Shopping\nmilk")
+        store.setPinned(id, true)
+        sync()
+        store.write(id, "Shopping\nmilk\neggs")
+        sync()
+        assertTrue(fileOf(id).pinned)
+        assertTrue(meta(id).pinned)
+    }
+
     @Test fun aRemoteDeleteRemovesTheNote() {
         val id = note("Shopping\nmilk")
         sync()
