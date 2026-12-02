@@ -5,9 +5,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -69,11 +69,13 @@ fun Backdrop(modifier: Modifier = Modifier) {
  * [strong] uses the near-opaque tint for things drawn over text (menus, sheets, the format bar).
  */
 fun Modifier.glass(
-    shape: Shape = RoundedCornerShape(12.dp),
+    shape: Shape = RectangleShape,
     elevation: Dp = 18.dp,
     strong: Boolean = false,
     /** Overrides the tint, e.g. [UmbraColors.paper] for the front writing surface. */
     fill: Color? = null,
+    /** 0..1: extra white light on the top-left corner and edges, to set a pane apart from its neighbour. */
+    highlight: Float = 0f,
 ): Modifier = composed {
     val c = LocalUmbra.current
     this
@@ -97,10 +99,22 @@ fun Modifier.glass(
         .clip(shape)
         .background(fill ?: if (strong) c.glassStrong else c.glass)
         .background(Brush.verticalGradient(0f to c.sheen, 0.35f to Color.Transparent))
-        .drawBehind { drawRect(grain, alpha = if (c.dark) 0.035f else 0.05f, blendMode = BlendMode.Overlay) }
+        .drawBehind {
+            drawRect(grain, alpha = if (c.dark) 0.035f else 0.05f, blendMode = BlendMode.Overlay)
+            if (highlight > 0f) {
+                // A soft white glow pooled in the top-left corner.
+                val r = minOf(size.width, size.height) * 0.75f
+                drawRect(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.10f * highlight), Color.Transparent), Offset.Zero, r))
+            }
+        }
         .border(
-            1.dp,
-            Brush.linearGradient(listOf(c.edge, c.edge.copy(alpha = c.edge.alpha * 0.25f), c.edge.copy(alpha = c.edge.alpha * 0.5f))),
+            if (highlight > 0f) 0.5.dp else 1.dp,
+            if (highlight > 0f) Brush.linearGradient(
+                0f to Color.White.copy(alpha = 0.90f * highlight),
+                0.22f to Color.White.copy(alpha = 0.30f * highlight),
+                0.5f to c.edge.copy(alpha = c.edge.alpha * 0.4f),
+                1f to c.edge.copy(alpha = c.edge.alpha * 0.5f),
+            ) else Brush.linearGradient(listOf(c.edge, c.edge.copy(alpha = c.edge.alpha * 0.25f), c.edge.copy(alpha = c.edge.alpha * 0.5f))),
             shape,
         )
 }

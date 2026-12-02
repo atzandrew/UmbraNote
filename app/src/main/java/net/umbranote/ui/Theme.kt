@@ -13,6 +13,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.umbranote.data.Accents
 import net.umbranote.data.FontChoice
@@ -111,7 +112,9 @@ fun UmbraTheme(prefs: Prefs, content: @Composable () -> Unit) {
         FontChoice.Serif -> FontFamily.Serif
         FontChoice.Mono -> FontFamily.Monospace
     }
-    MaterialTheme(colorScheme = scheme) {
+    val sq = androidx.compose.foundation.shape.RoundedCornerShape(0.dp)
+    val square = androidx.compose.material3.Shapes(extraSmall = sq, small = sq, medium = sq, large = sq, extraLarge = sq)
+    MaterialTheme(colorScheme = scheme, shapes = square) {
         CompositionLocalProvider(
             LocalUmbra provides c,
             LocalUmbraType provides UmbraType(family, prefs.fontSize.sp),

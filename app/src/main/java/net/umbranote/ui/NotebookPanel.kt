@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -44,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -85,7 +85,7 @@ fun NotebookPanel(vm: MainViewModel, idx: Index, progress: Float) {
                         .animateItem()
                         .graphicsLayer { alpha = local; translationX = (1f - local) * -60.dp.toPx() }
                         .fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp)
-                        .clip(RoundedCornerShape(8.dp)).background(bg)
+                        .clip(OptionShape).background(bg)
                         .combinedClickable(onClick = { vm.selectNotebook(nb.id) }, onLongClick = { editing = nb })
                         .padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -100,7 +100,7 @@ fun NotebookPanel(vm: MainViewModel, idx: Index, progress: Float) {
                 Column(Modifier.animateItem()) {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp)
-                            .clip(RoundedCornerShape(8.dp)).clickable { adding = !adding }
+                            .clip(OptionShape).clickable { adding = !adding }
                             .padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -136,7 +136,7 @@ private fun NewNotebookField(onDone: (String) -> Unit) {
     LaunchedEffect(Unit) { fr.requestFocus() }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(10.dp)).background(c.faint.copy(alpha = 0.5f)).padding(horizontal = 12.dp, vertical = 4.dp),
+            .clip(RectangleShape).background(c.faint.copy(alpha = 0.5f)).padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.weight(1f).padding(vertical = 8.dp)) {

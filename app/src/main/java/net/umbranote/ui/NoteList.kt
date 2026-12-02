@@ -32,7 +32,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -65,7 +64,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -134,7 +135,7 @@ fun NoteListPane(vm: MainViewModel, idx: Index, wide: Boolean) {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             val arrow by animateFloatAsState(if (vm.notebooksOpen) -90f else 0f, panelSpring(), label = "arrow")
             Row(
-                Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                Modifier.weight(1f).clip(OptionShape)
                     .clickable { vm.notebooksOpen = true }.padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -291,8 +292,8 @@ private fun SearchField(query: String, onQuery: (String) -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
             // Recessed into the pane: darker than the glass (lighter on light themes), thin edge.
-            .clip(RoundedCornerShape(8.dp)).background(if (c.dark) Color.Black.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.55f))
-            .border(1.dp, c.edge.copy(alpha = c.edge.alpha * 0.5f), RoundedCornerShape(8.dp))
+            .clip(RectangleShape).background(if (c.dark) Color.Black.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.55f))
+            .border(1.dp, c.edge.copy(alpha = c.edge.alpha * 0.5f), RectangleShape)
             .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -356,8 +357,15 @@ private fun NoteRow(
     val c = LocalUmbra.current
     var menu by remember { mutableStateOf(false) }
     var moveMenu by remember { mutableStateOf(false) }
-    val bg by animateColorAsState(if (selected) c.selected else Color.Transparent, label = "rowBg")
-    val edgeCol by animateColorAsState(if (selected) c.accent.copy(alpha = 0.45f) else Color.Transparent, label = "rowEdge")
+    // Selected: a dense accent fill with a border darker than the accent, so it reads as pressed in.
+    // Selected: a solid card lifted by a soft drop shadow, no border. Dark themes use the theme's
+    // darkest colour; light themes use pure white.
+    val bg by animateColorAsState(
+        when { !selected -> Color.Transparent; c.dark -> c.backdrop; else -> Color.White },
+        label = "rowBg",
+    )
+    val lift by androidx.compose.animation.core.animateDpAsState(if (selected) 6.dp else 0.dp, label = "rowLift")
+    val shadowCol = if (c.dark) Color.Black else Color(0x552A2F45)
     val swipe = rememberSwipeToDismissBoxState()
     LaunchedEffect(swipe.currentValue) {
         if (swipe.currentValue == SwipeToDismissBoxValue.EndToStart) vm.deleteNote(n.id)
@@ -372,7 +380,7 @@ private fun NoteRow(
             // Rows are see-through now, so the red layer is only drawn while a swipe is under way.
             if (swipe.dismissDirection != SwipeToDismissBoxValue.EndToStart) return@SwipeToDismissBox
             Box(
-                Modifier.fillMaxSize().padding(vertical = 2.dp).clip(RoundedCornerShape(8.dp))
+                Modifier.fillMaxSize().padding(vertical = 2.dp).clip(OptionShape)
                     .background(Color(0xFFE5484D)).padding(end = 22.dp),
                 contentAlignment = Alignment.CenterEnd,
             ) {
@@ -386,10 +394,10 @@ private fun NoteRow(
         Box {
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 2.dp)
-                    .then(if (swipe.dismissDirection == SwipeToDismissBoxValue.EndToStart) Modifier.glass(RoundedCornerShape(8.dp), elevation = 0.dp, strong = true) else Modifier)
-                    .clip(RoundedCornerShape(8.dp))
+                    .then(if (swipe.dismissDirection == SwipeToDismissBoxValue.EndToStart) Modifier.glass(OptionShape, elevation = 0.dp, strong = true) else Modifier)
+                    .shadow(lift, OptionShape, clip = false, ambientColor = shadowCol, spotColor = shadowCol)
+                    .clip(OptionShape)
                     .background(bg)
-                    .border(1.dp, edgeCol, RoundedCornerShape(8.dp))
                     .combinedClickable(onClick = onClick, onLongClick = { menu = true })
                     .padding(horizontal = 14.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -413,7 +421,7 @@ private fun NoteRow(
                     Spacer(Modifier.width(10.dp))
                     AsyncImage(
                         model = vm.store.attachment(t), contentDescription = null, contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(46.dp).clip(RoundedCornerShape(8.dp)),
+                        modifier = Modifier.size(46.dp).clip(RectangleShape),
                     )
                 }
             }

@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -50,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
@@ -466,8 +466,8 @@ private fun ImageBlock(state: EditorState, b: EBlock.Image, model: Any) {
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 60.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .border(2.dp, outline, RoundedCornerShape(8.dp))
+                .clip(RectangleShape)
+                .border(2.dp, outline, RectangleShape)
                 .graphicsLayer { this.alpha = alpha; val s = 0.97f + 0.03f * alpha; scaleX = s; scaleY = s }
                 .background(c.faint.copy(alpha = 0.06f))
                 .clickable { state.selectedImage = if (selected) null else b.key },
@@ -496,7 +496,7 @@ private fun TableBlock(state: EditorState, b: EBlock.Table, base: TextStyle) {
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Box(Modifier.horizontalScroll(rememberScrollState())) {
             Column(
-                Modifier.clip(RoundedCornerShape(10.dp)).border(1.dp, c.faint, RoundedCornerShape(10.dp))
+                Modifier.clip(RectangleShape).border(1.dp, c.faint, RectangleShape)
             ) {
                 b.rows.forEachIndexed { r, row ->
                     Row(Modifier.background(if (r == 0) c.faint.copy(alpha = 0.08f) else Color.Transparent)) {
@@ -549,7 +549,7 @@ private fun TableChip(label: String, onClick: () -> Unit) {
         label,
         color = c.accent,
         fontSize = 13.sp,
-        modifier = Modifier.clip(RoundedCornerShape(50)).background(c.selected.copy(alpha = 0.5f))
+        modifier = Modifier.clip(RectangleShape).background(c.selected.copy(alpha = 0.5f))
             .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
     )
 }

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.ime
@@ -25,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
@@ -35,9 +35,11 @@ import net.umbranote.MainViewModel
 
 /** Space between floating panes and around the screen edge. */
 val Gap = 8.dp
-val PaneShape = RoundedCornerShape(12.dp)
+val PaneShape = RectangleShape
+/** Things you pick (notes, notebooks, theme and font choices) keep soft corners; surfaces are square. */
+val OptionShape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
 /** The notebooks window runs the full height of the left edge, so only its right side is rounded. */
-val SideShape = RoundedCornerShape(topEnd = 12.dp, bottomEnd = 12.dp)
+val SideShape = RectangleShape
 
 /** Shared spring for panels: quick, settles with a hint of overshoot. */
 fun <T> panelSpring() = spring<T>(dampingRatio = 0.86f, stiffness = 420f)
@@ -115,7 +117,7 @@ fun MainScreen(vm: MainViewModel) {
                     .fillMaxSize()
                     // Wide: the sheet gives up room and reflows. Narrow: it slides, partly off screen.
                     .then(if (wide) Modifier.padding(start = reveal) else Modifier.graphicsLayer { translationX = reveal.toPx() })
-                    .glass(PaneShape, elevation = 26.dp, fill = c.paper),
+                    .glass(PaneShape, elevation = 26.dp, fill = c.paper, highlight = 1f),
             ) {
                 EditorPane(vm, idx, wide)
                 if (!wide && listP > 0.01f) {

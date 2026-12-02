@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -35,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
@@ -65,7 +65,7 @@ fun SettingsSheet(vm: MainViewModel) {
     }
     val systemDark = isSystemInDarkTheme()
 
-    ModalBottomSheet(onDismissRequest = { vm.settingsOpen = false }, containerColor = c.glassStrong) {
+    ModalBottomSheet(onDismissRequest = { vm.settingsOpen = false }, containerColor = c.glassStrong, shape = RectangleShape) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -77,14 +77,14 @@ fun SettingsSheet(vm: MainViewModel) {
                     val sel = prefs.theme == m
                     val edge by animateColorAsState(if (sel) c.accent else c.faint, label = "themeEdge")
                     Column(
-                        Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { vm.updatePrefs { it.copy(theme = m) } },
+                        Modifier.weight(1f).clip(OptionShape).clickable { vm.updatePrefs { it.copy(theme = m) } },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(
-                            Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(10.dp)).background(p.backdrop)
+                            Modifier.fillMaxWidth().height(46.dp).clip(OptionShape).background(p.backdrop)
                                 .background(androidx.compose.ui.graphics.Brush.radialGradient(listOf(p.glows[0], p.glows[0].copy(alpha = 0f))))
                                 .background(p.glass)
-                                .border(if (sel) 2.dp else 1.dp, edge, RoundedCornerShape(10.dp)),
+                                .border(if (sel) 2.dp else 1.dp, edge, OptionShape),
                             contentAlignment = Alignment.Center,
                         ) { Text("Aa", color = p.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
                         Text(m.label, color = if (sel) c.accent else c.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
@@ -165,7 +165,7 @@ private fun Choice(label: String, selected: Boolean, modifier: Modifier, family:
     val bg by animateColorAsState(if (selected) c.accent else c.faint.copy(alpha = 0.5f), label = "choice")
     val fg by animateColorAsState(if (selected) (if (c.dark) Color.Black else Color.White) else c.text, label = "choiceFg")
     Box(
-        modifier.clip(RoundedCornerShape(10.dp)).background(bg).clickable(onClick = onClick).padding(vertical = 10.dp),
+        modifier.clip(OptionShape).background(bg).clickable(onClick = onClick).padding(vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) { Text(label, color = fg, fontSize = 13.sp, fontFamily = family, maxLines = 1) }
 }
