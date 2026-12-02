@@ -55,4 +55,54 @@ class RoundTripTest {
         assertEquals("- [ ] a\n- [ ] b\n", s.toMarkdown())
         assertTrue(s.blocks.last() is EBlock.Text)
     }
+
+    // ---- Nested checklists ---------------------------------------------------
+
+    @Test fun nestedChecklistKeepsItsIndent() {
+        val md = "Packing\n- [ ] clothes\n  - [x] socks\n  - [ ] shirts\n    - [ ] blue one\n- [ ] passport\n"
+        val s = EditorState(md)
+        assertEquals(listOf(0, 1, 1, 2, 0), s.blocks.filterIsInstance<EBlock.Check>().map { it.depth })
+        assertEquals(md, s.toMarkdown())
+    }
+
+    @Test fun fourSpaceNestingStaysFourSpaces() {
+        val md = "- [ ] a\n    - [ ] b\n        - [ ] c\n"
+        val s = EditorState(md)
+        assertEquals(listOf(0, 1, 2), s.blocks.filterIsInstance<EBlock.Check>().map { it.depth })
+        assertEquals(md, s.toMarkdown())
+    }
+
+    @Test fun enterKeepsTheDepth() {
+        val s = EditorState("- [ ] a\n  - [ ] bc\n")
+        val c = s.blocks[1] as EBlock.Check
+        s.onCheckChange(c, c.value.copy(text = "b\nc"))
+        assertEquals("- [ ] a\n  - [ ] b\n  - [ ] c\n", s.toMarkdown())
+    }
+
+    @Test fun enterOnAnEmptyNestedItemOutdentsIt() {
+        val s = EditorState("- [ ] a\n  - [ ] \n- [ ] z\n")
+        val c = s.blocks[1] as EBlock.Check
+        s.onCheckChange(c, c.value.copy(text = "\n"))
+        assertEquals("- [ ] a\n- [ ] \n- [ ] z\n", s.toMarkdown())
+    }
+
+    @Test fun backspaceAtTheStartOfANestedItemOutdentsIt() {
+        val s = EditorState("- [ ] a\n  - [ ] b\n")
+        val c = s.blocks[1] as EBlock.Check
+        c.value = c.value.copy(selection = androidx.compose.ui.text.TextRange(0))
+        assertTrue(s.onCheckBackspace(c))
+        assertEquals("- [ ] a\n- [ ] b\n", s.toMarkdown())
+    }
+
+    @Test fun indentGoesAtMostOneLevelDeeperThanTheItemAbove() {
+        val s = EditorState("- [ ] a\n- [ ] b\n")
+        val b = s.blocks[1] as EBlock.Check
+        s.indent(b, +1); s.indent(b, +1)
+        assertEquals("- [ ] a\n  - [ ] b\n", s.toMarkdown())
+        s.indent(b, -1)
+        assertEquals("- [ ] a\n- [ ] b\n", s.toMarkdown())
+        val a = s.blocks[0] as EBlock.Check
+        s.indent(a, +1)
+        assertEquals(0, a.depth)
+    }
 }

@@ -22,8 +22,10 @@ sealed class EBlock(val key: Long) {
 
     class Text(key: Long, text: String, cursor: Int = text.length) : Editable(key, text, cursor)
 
-    class Check(key: Long, checked: Boolean, text: String, cursor: Int = text.length) : Editable(key, text, cursor) {
+    class Check(key: Long, checked: Boolean, text: String, cursor: Int = text.length, depth: Int = 0) : Editable(key, text, cursor) {
         var checked by mutableStateOf(checked)
+        /** Nesting level: 0 at the left edge, 1 under the item above, and so on. */
+        var depth by mutableStateOf(depth)
     }
 
     class Image(key: Long, val src: String, val alt: String) : EBlock(key)
@@ -53,6 +55,11 @@ private val spanPatterns = mapOf(
 
 class EditorState(markdown: String) {
     private var nextKey = 0L
+    /**
+     * Spaces per checklist nesting level, taken from the note (the smallest indent among its
+     * checklist lines), so a file nested with 4 spaces is written back with 4. New notes use 2.
+     */
+    private var indentUnit = 2
     val blocks = mutableStateListOf<EBlock>()
 
     /** Last focused block, used by the formatting toolbar. */
@@ -70,6 +77,7 @@ class EditorState(markdown: String) {
 
     private fun parse(md: String): List<EBlock> {
         val lines = md.removeSuffix("\n").split("\n")
+        indentUnit = lines.filter { Md.checkLine.matches(it) }.map(::indentWidth).filter { it > 0 }.minOrNull() ?: 2
         val out = mutableListOf<EBlock>()
         val buf = mutableListOf<String>()
         fun flush() {
@@ -83,7 +91,7 @@ class EditorState(markdown: String) {
             when {
                 check != null -> {
                     flush()
-                    out += EBlock.Check(key(), check.groupValues[1] != " ", check.groupValues[2], 0)
+                    out += EBlock.Check(key(), check.groupValues[1] != " ", check.groupValues[2], 0, indentWidth(line) / indentUnit)
                     i++
                 }
                 image != null -> {
@@ -109,7 +117,7 @@ class EditorState(markdown: String) {
     fun toMarkdown(): String = blocks.joinToString("\n") { b ->
         when (b) {
             is EBlock.Text -> b.value.text
-            is EBlock.Check -> "- [${if (b.checked) "x" else " "}] ${b.value.text}"
+            is EBlock.Check -> " ".repeat(b.depth * indentUnit) + "- [${if (b.checked) "x" else " "}] ${b.value.text}"
             is EBlock.Image -> "![${b.alt}](${b.src})"
             is EBlock.Table -> buildString {
                 b.rows.forEachIndexed { r, row ->
@@ -237,13 +245,15 @@ class EditorState(markdown: String) {
         val i = blocks.indexOf(b)
         if (i < 0) return
         if (before.isEmpty() && after.isEmpty()) {
+            // Enter on an empty item: step out one level, and at the left edge end the list.
+            if (b.depth > 0) { b.depth--; b.value = TextFieldValue(""); return }
             val t = EBlock.Text(key(), "", 0)
             blocks[i] = t
             focus(t)
             return
         }
         b.value = TextFieldValue(before, TextRange(before.length))
-        val n = EBlock.Check(key(), false, after, 0)
+        val n = EBlock.Check(key(), false, after, 0, b.depth)
         blocks.add(i + 1, n)
         focus(n)
     }
@@ -251,6 +261,8 @@ class EditorState(markdown: String) {
     /** Backspace at the start of a checklist item. Returns true if handled. */
     fun onCheckBackspace(b: EBlock.Check): Boolean {
         if (b.value.selection.start != 0 || !b.value.selection.collapsed) return false
+        // A nested item steps out a level first; only at the left edge does it stop being an item.
+        if (b.depth > 0) { b.depth--; return true }
         val i = blocks.indexOf(b)
         if (i < 0) return false
         if (b.value.text.isEmpty()) {
@@ -289,6 +301,18 @@ class EditorState(markdown: String) {
     }
 
     fun toggleCheck(b: EBlock.Check) { b.checked = !b.checked }
+
+    /**
+     * Nests a checklist item one level deeper (+1) or less deep (-1). An item can sit at most one
+     * level deeper than the checklist item right above it.
+     */
+    fun indent(b: EBlock.Check, delta: Int) {
+        val above = blocks.getOrNull(blocks.indexOf(b) - 1) as? EBlock.Check
+        val max = above?.let { it.depth + 1 } ?: 0
+        b.depth = if (delta > 0) maxOf(b.depth, minOf(b.depth + 1, max)) else maxOf(0, b.depth - 1)
+    }
+
+    private fun indentWidth(line: String) = line.takeWhile { it == ' ' || it == '\t' }.sumOf { if (it == '\t') 4 else 1 }
 
     // ---- Toolbar ---------------------------------------------------------
 

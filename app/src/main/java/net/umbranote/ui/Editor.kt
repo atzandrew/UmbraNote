@@ -5,6 +5,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -66,6 +67,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -243,7 +245,9 @@ private fun CheckBlock(state: EditorState, b: EBlock.Check, base: TextStyle, hit
     val fr = rememberBlockFocus(state, b.key)
     val textColor by animateColorAsState(if (b.checked) c.muted else c.text, tween(220), label = "checkText")
     val look = remember(c, base.fontSize) { MarkdownLook(c, base.fontSize, titleLine = false, inlineOnly = true) }
-    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.Top) {
+    // Each level lines the checkbox up under the text of the item above (checkbox + gap).
+    val indent by animateDpAsState(CheckIndent * b.depth, spring(dampingRatio = 1f, stiffness = 500f), label = "checkIndent")
+    Row(Modifier.fillMaxWidth().padding(start = indent, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.Top) {
         AnimatedCheck(
             checked = b.checked,
             onToggle = { state.toggleCheck(b) },
@@ -265,11 +269,20 @@ private fun CheckBlock(state: EditorState, b: EBlock.Check, base: TextStyle, hit
                 .focusRequester(fr)
                 .onFocusChanged { if (it.isFocused) { state.focusedKey = b.key; state.selectedImage = null } }
                 .onPreviewKeyEvent { e ->
-                    e.type == KeyEventType.KeyDown && e.key == Key.Backspace && state.onCheckBackspace(b)
+                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (e.key) {
+                        Key.Backspace -> state.onCheckBackspace(b)
+                        // Hardware keyboard: Tab nests the item, Shift+Tab un-nests it.
+                        Key.Tab -> { state.indent(b, if (e.isShiftPressed) -1 else +1); true }
+                        else -> false
+                    }
                 },
         )
     }
 }
+
+/** How far one checklist nesting level moves an item right: its checkbox (22dp) plus the gap (10dp). */
+private val CheckIndent = 32.dp
 
 /** A round checkbox: the fill pops in with a spring and the tick draws itself. */
 @Composable
