@@ -1,0 +1,231 @@
+package net.umbranote.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
+import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.outlined.FormatBold
+import androidx.compose.material.icons.outlined.FormatItalic
+import androidx.compose.material.icons.outlined.KeyboardHide
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.StrikethroughS
+import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
+import net.umbranote.MainViewModel
+import net.umbranote.data.Index
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun EditorPane(vm: MainViewModel, idx: Index, wide: Boolean) {
+    val c = LocalUmbra.current
+    val revs by vm.revisions.collectAsStateWithLifecycle()
+    val openId = vm.openNoteId
+    val meta = idx.notes.firstOrNull { it.id == openId }
+    val current = remember { mutableStateOf<EditorState?>(null) }
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch { vm.importImage(uri)?.let { current.value?.insertImage(it) } }
+    }
+
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding()
+            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
+    ) {
+        // Top bar
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { vm.flush(); vm.listVisible = !vm.listVisible }) {
+                Icon(Icons.AutoMirrored.Outlined.ViewSidebar, "Show or hide notes", tint = c.accent)
+            }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                AnimatedContent(meta?.modified?.let(::friendlyDate) ?: "", label = "date") { d ->
+                    Text(d, color = c.muted, fontSize = 13.sp)
+                }
+            }
+            ComposeButton { vm.newNote(!wide) }
+            if (meta != null) NoteMenu(vm, idx, meta.id)
+        }
+
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            AnimatedContent(
+                targetState = openId to (openId?.let { revs[it] } ?: 0),
+                transitionSpec = {
+                    val (id, rev) = targetState
+                    when {
+                        id != null && id == initialState.first -> fadeIn(tween(160)) togetherWith fadeOut(tween(100))
+                        id != null && id == vm.freshNoteId && rev == 0 ->
+                            (slideInVertically(spring(dampingRatio = 0.78f, stiffness = 380f)) { it / 6 } +
+                                scaleIn(spring(dampingRatio = 0.78f, stiffness = 380f), initialScale = 0.94f) +
+                                fadeIn(tween(200))) togetherWith
+                                (fadeOut(tween(110)) + scaleOut(tween(160), targetScale = 0.97f))
+                        else -> (fadeIn(tween(220, delayMillis = 40)) + slideInVertically(spring(stiffness = 420f)) { 40 }) togetherWith
+                            (fadeOut(tween(110)) + slideOutVertically(tween(160)) { -20 })
+                    }
+                },
+                label = "note",
+            ) { (id, rev) ->
+                if (id == null) {
+                    EmptyEditor { vm.newNote(!wide) }
+                } else {
+                    val state = remember(id, rev) { EditorState(vm.store.read(id)) }
+                    if (id == vm.openNoteId) SideEffect { current.value = state }
+                    NoteEditor(
+                        state = state,
+                        autoFocus = id == vm.freshNoteId && rev == 0,
+                        onChange = { vm.onEdit(id, it) },
+                        resolveImage = { imageModel(it, vm.store.attachDir) },
+                        modifier = Modifier.widthIn(max = 760.dp),
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = WindowInsets.isImeVisible && openId != null,
+            enter = slideInVertically(spring(dampingRatio = 0.8f, stiffness = 500f)) { it } + fadeIn(),
+            exit = slideOutVertically(tween(140)) { it } + fadeOut(tween(140)),
+        ) {
+            FormatBar(
+                onAction = { a ->
+                    val st = current.value ?: return@FormatBar
+                    when (a) {
+                        Fmt.Heading -> st.cycleHeading()
+                        Fmt.Bold -> st.wrap("**")
+                        Fmt.Italic -> st.wrap("*")
+                        Fmt.Strike -> st.wrap("~~")
+                        Fmt.Bullet -> st.toggleBullet()
+                        Fmt.Check -> st.toggleChecklist()
+                        Fmt.Table -> st.insertTable()
+                        Fmt.Image -> picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        Fmt.Hide -> focus.clearFocus()
+                    }
+                },
+            )
+        }
+    }
+}
+
+private enum class Fmt(val icon: ImageVector, val label: String) {
+    Heading(Icons.Outlined.TextFields, "Heading"),
+    Bold(Icons.Outlined.FormatBold, "Bold"),
+    Italic(Icons.Outlined.FormatItalic, "Italic"),
+    Strike(Icons.Outlined.StrikethroughS, "Strikethrough"),
+    Bullet(Icons.AutoMirrored.Outlined.FormatListBulleted, "Bulleted list"),
+    Check(Icons.Outlined.CheckBox, "Checklist"),
+    Table(Icons.Outlined.TableChart, "Table"),
+    Image(Icons.Outlined.AddPhotoAlternate, "Picture"),
+    Hide(Icons.Outlined.KeyboardHide, "Hide keyboard"),
+}
+
+@Composable
+private fun FormatBar(onAction: (Fmt) -> Unit) {
+    val c = LocalUmbra.current
+    Column(Modifier.fillMaxWidth().background(c.editor)) {
+        HorizontalDivider(color = c.faint)
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            Fmt.entries.forEach { f ->
+                IconButton(onClick = { onAction(f) }) { Icon(f.icon, f.label, tint = if (f == Fmt.Hide) c.muted else c.accent) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyEditor(onNew: () -> Unit) {
+    val c = LocalUmbra.current
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("No note selected", color = c.muted, fontSize = 17.sp)
+        Spacer(Modifier.height(8.dp))
+        TextButton(onClick = onNew) { Text("New note", color = c.accent) }
+    }
+}
+
+@Composable
+private fun NoteMenu(vm: MainViewModel, idx: Index, noteId: String) {
+    val c = LocalUmbra.current
+    var open by remember { mutableStateOf(false) }
+    var move by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Outlined.MoreVert, "More", tint = c.accent) }
+        DropdownMenu(open, onDismissRequest = { open = false; move = false }) {
+            if (!move) {
+                DropdownMenuItem(text = { Text("Move to…") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null) }, onClick = { move = true })
+                DropdownMenuItem(
+                    text = { Text("Delete note", color = Color(0xFFE5484D)) },
+                    leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = Color(0xFFE5484D)) },
+                    onClick = { open = false; vm.deleteNote(noteId); vm.listVisible = true },
+                )
+            } else {
+                val note = idx.notes.firstOrNull { it.id == noteId }
+                idx.notebooks.filter { !it.deleted && it.id != note?.notebookId }.forEach { nb ->
+                    DropdownMenuItem(text = { Text(nb.name) }, onClick = { open = false; move = false; vm.moveNote(noteId, nb.id) })
+                }
+            }
+        }
+    }
+}

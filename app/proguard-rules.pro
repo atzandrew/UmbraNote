@@ -1,0 +1,3 @@
+-keepattributes *Annotation*, InnerClasses
+-keep,includedescriptorclasses class net.umbranote.**$$serializer { *; }
+-keepclassmembers class net.umbranote.** { *** Companion; }

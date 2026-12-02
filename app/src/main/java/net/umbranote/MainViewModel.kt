@@ -1,0 +1,175 @@
+package net.umbranote
+
+import android.app.Application
+import android.app.PendingIntent
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import net.umbranote.data.Index
+import net.umbranote.data.NoteMeta
+import net.umbranote.data.Prefs
+import net.umbranote.sync.DriveAuth
+
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+    private val umbra = app as UmbraApp
+    val store = umbra.store
+    val settings = umbra.settings
+    val sync = umbra.sync
+
+    val index = store.state
+    val revisions = store.revisions
+    val prefs = settings.prefs
+    val syncStatus = sync.status
+
+    var notebookId by mutableStateOf(
+        settings.value.lastNotebook?.takeIf { id -> store.notebook(id)?.deleted == false }
+            ?: store.snapshot().notebooks.first { !it.deleted }.id
+    )
+        private set
+    var openNoteId by mutableStateOf<String?>(null)
+        private set
+    /** The note created most recently, so the editor can play the "new note" entrance. */
+    var freshNoteId by mutableStateOf<String?>(null)
+        private set
+
+    var listVisible by mutableStateOf(true)
+    var notebooksOpen by mutableStateOf(false)
+    var settingsOpen by mutableStateOf(false)
+    var query by mutableStateOf("")
+
+    private var pending: Pair<String, String>? = null
+    private var saveJob: Job? = null
+
+    fun notesIn(idx: Index, nb: String): List<NoteMeta> =
+        idx.notes.filter { !it.deleted && it.notebookId == nb }.sortedByDescending { it.modified }
+
+    /** Keeps the selected notebook valid when sync removes it. */
+    fun ensureNotebook(idx: Index) {
+        if (idx.notebooks.none { it.id == notebookId && !it.deleted }) {
+            notebookId = idx.notebooks.first { !it.deleted }.id
+        }
+        openNoteId?.let { id -> if (idx.notes.none { it.id == id && !it.deleted }) openNoteId = null }
+    }
+
+    fun selectNotebook(id: String) {
+        flush()
+        notebookId = id
+        settings.update { it.copy(lastNotebook = id) }
+        notebooksOpen = false
+        listVisible = true
+    }
+
+    fun openNote(id: String?, narrow: Boolean) {
+        if (id == openNoteId) { if (narrow) listVisible = false; return }
+        leaveCurrent()
+        openNoteId = id
+        if (narrow && id != null) listVisible = false
+    }
+
+    fun newNote(narrow: Boolean) {
+        leaveCurrent()
+        query = ""
+        val meta = store.createNote(notebookId)
+        freshNoteId = meta.id
+        openNoteId = meta.id
+        if (narrow) listVisible = false
+    }
+
+    /** Saves the open note and drops it if it was left empty. */
+    private fun leaveCurrent() {
+        flush()
+        val id = openNoteId ?: return
+        if (store.read(id).isBlank()) store.deleteNote(id)
+        if (freshNoteId == id) freshNoteId = null
+    }
+
+    fun onEdit(id: String, text: String) {
+        pending = id to text
+        saveJob?.cancel()
+        saveJob = viewModelScope.launch {
+            delay(500)
+            flush()
+            sync.requestSync(delayMs = 15_000)
+        }
+    }
+
+    fun flush() {
+        val p = pending ?: return
+        pending = null
+        store.write(p.first, p.second)
+    }
+
+    fun deleteNote(id: String) {
+        if (id == openNoteId) { pending = null; openNoteId = null }
+        store.deleteNote(id)
+        sync.requestSync(3_000)
+    }
+
+    fun moveNote(id: String, nb: String) {
+        flush()
+        store.moveNote(id, nb)
+        if (id == openNoteId && nb != notebookId) openNoteId = null
+        sync.requestSync(3_000)
+    }
+
+    fun createNotebook(name: String) {
+        val nb = store.createNotebook(name)
+        selectNotebook(nb.id)
+        sync.requestSync(1_000)
+    }
+
+    fun renameNotebook(id: String, name: String) { store.renameNotebook(id, name); sync.requestSync(1_000) }
+
+    fun deleteNotebook(id: String) {
+        store.deleteNotebook(id)
+        ensureNotebook(store.snapshot())
+        sync.requestSync(1_000)
+    }
+
+    suspend fun importImage(uri: Uri): String? = withContext(Dispatchers.IO) {
+        runCatching { store.importImage(getApplication(), uri) }.getOrNull()
+    }
+
+    fun updatePrefs(fn: (Prefs) -> Prefs) = settings.update(fn)
+
+    // ---- Drive -----------------------------------------------------------
+
+    var authError by mutableStateOf<String?>(null)
+
+    /** Starts Google sign-in. Returns an intent when the user must pick an account / consent. */
+    suspend fun connectDrive(): PendingIntent? {
+        authError = null
+        return try {
+            when (val o = DriveAuth.authorize(getApplication())) {
+                is DriveAuth.Outcome.Token -> { onToken(o.token); null }
+                is DriveAuth.Outcome.NeedsUser -> o.intent
+            }
+        } catch (e: Exception) {
+            authError = e.message ?: "Sign-in failed"
+            null
+        }
+    }
+
+    fun onAuthResult(data: Intent?) {
+        val token = DriveAuth.fromIntent(getApplication(), data)
+        if (token == null) authError = "Sign-in cancelled" else onToken(token)
+    }
+
+    private fun onToken(token: String) {
+        sync.setToken(token)
+        settings.update { it.copy(driveEnabled = true) }
+        sync.requestSync()
+    }
+
+    fun disconnectDrive() = sync.disconnect()
+    fun syncNow() { flush(); sync.requestSync() }
+}
