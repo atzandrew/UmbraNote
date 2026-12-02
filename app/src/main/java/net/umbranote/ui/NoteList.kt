@@ -1,7 +1,5 @@
 package net.umbranote.ui
 
-import kotlin.math.abs
-import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -44,12 +42,18 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -100,12 +104,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import kotlin.math.abs
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import net.umbranote.MainViewModel
 import net.umbranote.data.Index
+import net.umbranote.data.ListEntry
 import net.umbranote.data.NoteMeta
+import net.umbranote.data.NoteSort
+import net.umbranote.data.sortDate
 import net.umbranote.sync.SyncEngine
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -113,13 +121,10 @@ import net.umbranote.sync.SyncEngine
 fun NoteListPane(vm: MainViewModel, idx: Index, wide: Boolean, swipe: SwipeOpen) {
     val c = LocalUmbra.current
     val book = idx.notebooks.firstOrNull { it.id == vm.notebookId }
-    val notes = remember(idx, vm.notebookId) { vm.notesIn(idx, vm.notebookId) }
-    // With any notes pinned, the list splits into "Pinned" and "Notes" sections.
-    val entries: List<Any> = remember(notes) {
-        val (pinned, rest) = notes.partition { it.pinned }
-        if (pinned.isEmpty()) notes
-        else listOf<Any>(Section("Pinned")) + pinned + (if (rest.isEmpty()) emptyList() else listOf(Section("Notes")) + rest)
-    }
+    val prefs by vm.prefs.collectAsStateWithLifecycle()
+    // Sorted, pinned first, in sections ("Pinned", "Today", "Yesterday", ... or "Notes").
+    val entries = remember(idx, vm.notebookId, prefs.sort, prefs.groupByDate) { vm.notesIn(idx, vm.notebookId, prefs) }
+    val notes = remember(entries) { entries.filterIsInstance<ListEntry.Note>().map { it.meta } }
     val searching = vm.query.isNotBlank()
     val results = remember(idx, vm.query) { vm.search(vm.query) }
     val status by vm.syncStatus.collectAsStateWithLifecycle()
@@ -175,6 +180,7 @@ fun NoteListPane(vm: MainViewModel, idx: Index, wide: Boolean, swipe: SwipeOpen)
                     modifier = Modifier.padding(start = 4.dp).graphicsLayer { rotationZ = arrow },
                 )
             }
+            SortButton(prefs.sort, prefs.groupByDate) { sort, group -> vm.updatePrefs { it.copy(sort = sort, groupByDate = group) } }
             SyncIcon(status, unsynced) { vm.syncNow() }
             IconButton(onClick = { vm.settingsOpen = true }) { Icon(Icons.Outlined.Settings, "Settings", tint = c.muted) }
         }
@@ -204,17 +210,17 @@ fun NoteListPane(vm: MainViewModel, idx: Index, wide: Boolean, swipe: SwipeOpen)
                 } else {
                     items(
                         entries,
-                        key = { if (it is NoteMeta) it.id else "section:" + (it as Section).label },
+                        key = { it.key },
                         contentType = { it::class },
                     ) { e ->
-                        if (e is Section) {
+                        if (e is ListEntry.Header) {
                             SectionHeader(e.label, Modifier.animateItem())
                             return@items
                         }
-                        val n = e as NoteMeta
+                        val n = (e as ListEntry.Note).meta
                         NoteRow(
                             vm, idx, n, selected = n.id == vm.openNoteId,
-                            swipe = swipe,
+                            swipe = swipe, date = n.sortDate(prefs.sort),
                             modifier = Modifier.animateItem(
                             fadeInSpec = spring(stiffness = 300f),
                             // Slow enough to follow a note as it moves to the top after an edit.
@@ -333,6 +339,8 @@ private fun NoteRow(
     swipe: SwipeOpen,
     modifier: Modifier = Modifier,
     subtitle: (@Composable () -> Unit)? = null,
+    /** The date shown under the title: the one the list is sorted by. */
+    date: Long = n.modified,
     onClick: () -> Unit,
 ) {
     val c = LocalUmbra.current
@@ -519,7 +527,7 @@ private fun NoteRow(
                     )
                     Spacer(Modifier.height(2.dp))
                     if (subtitle != null) subtitle() else Row {
-                        Text(friendlyDate(n.modified), color = c.text.copy(alpha = 0.75f), fontSize = 14.sp)
+                        Text(friendlyDate(date), color = c.text.copy(alpha = 0.75f), fontSize = 14.sp)
                         Spacer(Modifier.width(8.dp))
                         Text(
                             n.preview.ifEmpty { "No additional text" }, color = c.muted, fontSize = 14.sp,
@@ -607,9 +615,7 @@ private fun PinBehind(pinned: Boolean, progress: () -> Float, modifier: Modifier
     }
 }
 
-/** A small heading in the note list ("Pinned", "Notes"). */
-private class Section(val label: String)
-
+/** A small heading in the note list ("Pinned", "Today", "October", ...). */
 @Composable
 private fun SectionHeader(label: String, modifier: Modifier = Modifier) {
     val c = LocalUmbra.current
@@ -617,6 +623,40 @@ private fun SectionHeader(label: String, modifier: Modifier = Modifier) {
         label, color = c.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
         modifier = modifier.fillMaxWidth().padding(start = 14.dp, top = 12.dp, bottom = 4.dp),
     )
+}
+
+/**
+ * The list's sort menu: Date Edited, Date Created or Title, and whether to split the list into
+ * date sections (not offered for Title, which is always one A-Z block).
+ */
+@Composable
+private fun SortButton(sort: NoteSort, groupByDate: Boolean, onChange: (NoteSort, Boolean) -> Unit) {
+    val c = LocalUmbra.current
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.AutoMirrored.Outlined.Sort, "Sort notes", tint = c.muted) }
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            Text(
+                "Sort by", color = c.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+            NoteSort.entries.forEach { s ->
+                DropdownMenuItem(
+                    text = { Text(s.label) },
+                    trailingIcon = { if (s == sort) Icon(Icons.Outlined.Check, null, tint = c.accent) },
+                    onClick = { onChange(s, groupByDate) },
+                )
+            }
+            if (sort != NoteSort.Title) {
+                HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text("Group by date") },
+                    trailingIcon = { if (groupByDate) Icon(Icons.Outlined.Check, null, tint = c.accent) },
+                    onClick = { onChange(sort, !groupByDate) },
+                )
+            }
+        }
+    }
 }
 
 /** Width of the Delete button a note slides open onto. */

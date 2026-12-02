@@ -15,8 +15,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.umbranote.data.Index
+import net.umbranote.data.ListEntry
 import net.umbranote.data.NoteMeta
 import net.umbranote.data.Prefs
+import net.umbranote.data.arrangeNotes
 import net.umbranote.sync.DriveAuth
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -49,10 +51,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var pending: Pair<String, String>? = null
     private var saveJob: Job? = null
 
-    /** A notebook's notes: pinned ones first, each group newest first. */
-    fun notesIn(idx: Index, nb: String): List<NoteMeta> =
-        idx.notes.filter { !it.deleted && it.notebookId == nb }
-            .sortedWith(compareByDescending<NoteMeta> { it.pinned }.thenByDescending { it.modified })
+    /** A notebook's notes as the list shows them: sorted, pinned first, in sections ([arrangeNotes]). */
+    fun notesIn(idx: Index, nb: String, prefs: Prefs): List<ListEntry> =
+        arrangeNotes(idx.notes.filter { !it.deleted && it.notebookId == nb }, prefs.sort, prefs.groupByDate)
 
     fun setPinned(id: String, pinned: Boolean) {
         store.setPinned(id, pinned)

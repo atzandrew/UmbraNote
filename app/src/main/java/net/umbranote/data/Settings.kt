@@ -25,6 +25,9 @@ data class Prefs(
     val accent: Int = 0,
     val driveEnabled: Boolean = false,
     val lastNotebook: String? = null,
+    /** How the note list is ordered, and whether it's split into date sections. */
+    val sort: NoteSort = NoteSort.Edited,
+    val groupByDate: Boolean = true,
 )
 
 class SettingsRepo(context: Context) {
@@ -40,6 +43,8 @@ class SettingsRepo(context: Context) {
         accent = sp.getInt("accent", 0),
         driveEnabled = sp.getBoolean("driveEnabled", false),
         lastNotebook = sp.getString("lastNotebook", null),
+        sort = runCatching { NoteSort.valueOf(sp.getString("sort", null)!!) }.getOrDefault(NoteSort.Edited),
+        groupByDate = sp.getBoolean("groupByDate", true),
     )
 
     fun update(fn: (Prefs) -> Prefs) {
@@ -49,6 +54,7 @@ class SettingsRepo(context: Context) {
             .putString("theme", p.theme.name).putString("font", p.font.name)
             .putFloat("fontSize", p.fontSize).putInt("accent", p.accent)
             .putBoolean("driveEnabled", p.driveEnabled).putString("lastNotebook", p.lastNotebook)
+            .putString("sort", p.sort.name).putBoolean("groupByDate", p.groupByDate)
             .apply()
     }
 }
