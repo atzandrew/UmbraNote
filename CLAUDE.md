@@ -1,0 +1,42 @@
+# UmbraNote
+
+Android notes app in the style of Apple Notes. Notes are stored as Markdown and synced two ways with Google Drive.
+
+## Stack
+- Kotlin + Jetpack Compose, single activity. Package `net.umbranote`.
+- AGP 9.5.3 (built-in Kotlin), Kotlin 2.4.21, Gradle 9.9.3 wrapper, Compose BOM 2026.11.01.
+- compileSdk 37.1 (`release(37) { minorApiLevel = 1 }`), minSdk 29, targetSdk 37.
+- Build JDK: 21. `gradle.properties` pins `org.gradle.java.home=/usr/lib/jvm/java-21-openjdk` (Arch path; change it on other machines). Gradle/AGP do not run on JDK 27.
+- `local.properties` (not in git) needs `sdk.dir=<Android SDK path>`.
+
+## Build, test, install
+```
+./gradlew assembleDebug
+./gradlew testDebugUnitTest          # Markdown round-trip tests
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+## Google Drive setup
+- Uses Google Identity `AuthorizationClient` with the full `drive` scope, then calls the Drive v3 REST API directly through OkHttp (`sync/DriveApi.kt`).
+- A Google Cloud project needs: Drive API enabled, an OAuth consent screen (testing mode, with the user as a test user), and an **Android** OAuth client for package `net.umbranote` with the SHA-1 of the signing key. No client ID goes in the code.
+- Each machine's debug keystore has a different SHA-1. A debug build made on a new machine needs its SHA-1 added as another Android client, or it needs a shared keystore. Get the SHA-1 with: `keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey`.
+
+## Layout on Drive
+```
+My Drive/UmbraNote/<Notebook>/<Title>.md
+My Drive/UmbraNote/attachments/<image>.jpg    (notes link to ../attachments/<name>)
+```
+
+## Code map
+- `data/NoteStore.kt`: local source of truth: `files/umbra/notes/<uuid>.md`, `index.json` (notebooks, note metadata, Drive ids and versions, dirty and deleted flags), `attachments/`.
+- `data/Md.kt`: Markdown helpers (title and preview, table rows, attachment refs, file names).
+- `sync/SyncEngine.kt`: one pass reconciles folders to notebooks, then files to notes, matched by Drive file id and version. If a note changed on both sides, both are kept (the Drive copy becomes "<title> (conflict)"). Runs on app start and stop, 15 s after edits, and on pull-to-refresh.
+- `ui/EditorState.kt`: the note as blocks (Text, Check, Image, Table) and back to Markdown. The tests in `app/src/test` guard the round trip.
+- `ui/Editor.kt`: block composables, in-place Markdown styling (`MarkdownLook`, identity offsets), animated checkbox.
+- `ui/MainScreen.kt`: panel layout and animations (hideable note list; notebook panel pushes and scales the content).
+- `ui/NoteList.kt`, `ui/NotebookPanel.kt`, `ui/EditorPane.kt`, `ui/SettingsSheet.kt`.
+
+## Status
+- Working on a real device (Galaxy Z Fold7): notes and pictures sync from phone to Drive.
+- Not yet checked: a Drive-side edit reaching the phone; the feel of the animations on the cover and inner screens.
+- Known gaps: nested checklist items lose their indent; text fields use the deprecated `TextFieldValue` `BasicTextField` API (it still works); sync runs in-process (no WorkManager).
