@@ -11,6 +11,15 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.offset
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asImageBitmap
@@ -45,7 +54,8 @@ private val grain: ShaderBrush by lazy {
 @Composable
 fun Backdrop(modifier: Modifier = Modifier) {
     val c = LocalUmbra.current
-    Canvas(modifier.fillMaxSize()) {
+    // Static, so it is drawn once into its own layer and reused on every frame of every animation.
+    Canvas(modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
         drawRect(c.backdrop)
         val w = size.width; val h = size.height; val m = maxOf(w, h)
         // Positions are fixed fractions, so the glows sit still behind panes as they move.
@@ -63,6 +73,25 @@ fun Backdrop(modifier: Modifier = Modifier) {
 }
 
 /**
+ * Draws this element (and its children) once into a GPU layer that is reused until something inside
+ * changes, so moving or fading it costs a texture copy instead of redrawing every glass effect.
+ * [margin] grows the layer past the element on every side, so a [glass] shadow isn't cut off.
+ * Only for things that move or fade without changing size: a resize redraws the layer every frame.
+ */
+fun Modifier.cachedLayer(margin: Dp = 0.dp, block: GraphicsLayerScope.() -> Unit = {}): Modifier =
+    this
+        .layout { m, cons ->
+            val px = margin.roundToPx()
+            val p = m.measure(cons.offset(2 * px, 2 * px))
+            layout(cons.maxWidth, cons.maxHeight) { p.place(-px, -px) }
+        }
+        .graphicsLayer {
+            block()
+            compositingStrategy = CompositingStrategy.Offscreen
+        }
+        .padding(margin)
+
+/**
  * A frosted pane: soft shadow outside the shape, translucent tint, a sheen fading down from the
  * top, and a light edge that is brighter at the top-left, as if lit from above.
  *
@@ -78,6 +107,11 @@ fun Modifier.glass(
     highlight: Float = 0f,
     /** False for a flat, solid surface: no top sheen and no edge line (grain and shadow stay). */
     lit: Boolean = true,
+    /**
+     * 0..1 opacity of the lit edge line on a [highlight] pane. Read while drawing, so an animated
+     * value fades the line without recomposing the pane.
+     */
+    edgeAlpha: () -> Float = { 1f },
 ): Modifier = composed {
     val c = LocalUmbra.current
     this
@@ -110,14 +144,32 @@ fun Modifier.glass(
             }
         }
         // Dp 0 would still draw a hairline, so a flat surface skips the border altogether.
-        .then(if (!lit) Modifier else Modifier.border(
-            if (highlight > 0f) 0.5.dp else 1.dp,
-            if (highlight > 0f) Brush.linearGradient(
-                0f to Color.White.copy(alpha = 0.60f * highlight),
-                0.22f to Color.White.copy(alpha = 0.20f * highlight),
-                0.5f to c.edge.copy(alpha = c.edge.alpha * 0.4f),
-                1f to c.edge.copy(alpha = c.edge.alpha * 0.5f),
-            ) else Brush.linearGradient(listOf(c.edge, c.edge.copy(alpha = c.edge.alpha * 0.25f), c.edge.copy(alpha = c.edge.alpha * 0.5f))),
-            shape,
-        ))
+        .then(
+            when {
+                !lit -> Modifier
+                highlight > 0f -> Modifier.drawWithContent {
+                    drawContent()
+                    val a = edgeAlpha().coerceIn(0f, 1f)
+                    if (a <= 0f) return@drawWithContent
+                    // White light peaks at the top-left corner (0.85 of the old 0.60 / 0.20), then
+                    // falls off into the plain edge colour.
+                    val brush = Brush.linearGradient(
+                        0f to Color.White.copy(alpha = 0.51f * highlight * a),
+                        0.22f to Color.White.copy(alpha = 0.17f * highlight * a),
+                        0.5f to c.edge.copy(alpha = c.edge.alpha * 0.4f * a),
+                        1f to c.edge.copy(alpha = c.edge.alpha * 0.5f * a),
+                    )
+                    // Stroke centred on the outline at twice the width; the pane's clip keeps the
+                    // inner half, so the visible line is 0.5dp inside the edge, like Modifier.border.
+                    val outline = shape.createOutline(size, layoutDirection, this)
+                    drawOutline(outline, brush, style = Stroke(1.dp.toPx()))
+                }
+                else -> Modifier.border(
+                    1.dp,
+                    Brush.linearGradient(listOf(c.edge, c.edge.copy(alpha = c.edge.alpha * 0.25f), c.edge.copy(alpha = c.edge.alpha * 0.5f))),
+                    shape,
+                )
+            },
+        )
 }
+

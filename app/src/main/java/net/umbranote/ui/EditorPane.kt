@@ -1,5 +1,8 @@
 package net.umbranote.ui
 
+import android.content.ClipboardManager
+import android.content.Context
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.FormatBold
@@ -58,6 +62,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,7 +75,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -91,10 +106,25 @@ fun EditorPane(vm: MainViewModel, idx: Index, wide: Boolean) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) scope.launch { vm.importImage(uri)?.let { current.value?.insertImage(it) } }
     }
+    val context = LocalContext.current
+    val clipHasImage = rememberClipboardHasImage()
+    /** Copies every picture on the clipboard into the note, in order, at the cursor. */
+    fun pasteImages() {
+        val uris = clipboardImageUris(context)
+        if (uris.isEmpty()) return
+        scope.launch { uris.forEach { u -> vm.importImage(u)?.let { current.value?.insertImage(it) } } }
+    }
 
     Column(
         Modifier.fillMaxSize().statusBarsPadding()
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
+            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+            // Ctrl+V (or Shift+Insert) on a hardware keyboard pastes a copied picture. Text on the
+            // clipboard falls through to the text field as usual.
+            .onPreviewKeyEvent { e ->
+                val paste = e.type == KeyEventType.KeyDown &&
+                    ((e.isCtrlPressed && e.key == Key.V) || (e.isShiftPressed && e.key == Key.Insert))
+                if (paste && openId != null && clipHasImage) { pasteImages(); true } else false
+            },
     ) {
         // Top bar
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -150,6 +180,7 @@ fun EditorPane(vm: MainViewModel, idx: Index, wide: Boolean) {
             exit = slideOutVertically(tween(140)) { it } + fadeOut(tween(140)),
         ) {
             FormatBar(
+                canPaste = clipHasImage,
                 onAction = { a ->
                     val st = current.value ?: return@FormatBar
                     when (a) {
@@ -161,6 +192,7 @@ fun EditorPane(vm: MainViewModel, idx: Index, wide: Boolean) {
                         Fmt.Check -> st.toggleChecklist()
                         Fmt.Table -> st.insertTable()
                         Fmt.Image -> picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        Fmt.Paste -> pasteImages()
                         Fmt.Hide -> focus.clearFocus()
                     }
                 },
@@ -178,11 +210,13 @@ private enum class Fmt(val icon: ImageVector, val label: String) {
     Check(Icons.Outlined.CheckBox, "Checklist"),
     Table(Icons.Outlined.TableChart, "Table"),
     Image(Icons.Outlined.AddPhotoAlternate, "Picture"),
+    /** Only shown while the clipboard holds a picture. */
+    Paste(Icons.Outlined.ContentPaste, "Paste picture"),
     Hide(Icons.Outlined.KeyboardHide, "Hide keyboard"),
 }
 
 @Composable
-private fun FormatBar(onAction: (Fmt) -> Unit) {
+private fun FormatBar(canPaste: Boolean, onAction: (Fmt) -> Unit) {
     val c = LocalUmbra.current
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)
@@ -195,7 +229,7 @@ private fun FormatBar(onAction: (Fmt) -> Unit) {
     ) {
         // Equal slots across the full width, so every button fits; no sideways scrolling.
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Fmt.entries.forEach { f ->
+            Fmt.entries.filter { it != Fmt.Paste || canPaste }.forEach { f ->
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     IconButton(onClick = { onAction(f) }, modifier = Modifier.size(42.dp)) {
                         Icon(f.icon, f.label, tint = if (f == Fmt.Hide) c.muted else c.accent)
@@ -240,3 +274,33 @@ private fun NoteMenu(vm: MainViewModel, idx: Index, noteId: String) {
         }
     }
 }
+
+/**
+ * True while the clipboard holds a picture. Only the clip's description is read (no "pasted from
+ * your clipboard" notice); it is checked again whenever the clip changes or the window regains
+ * focus, e.g. after copying a picture in another app.
+ */
+@Composable
+private fun rememberClipboardHasImage(): Boolean {
+    val context = LocalContext.current
+    val cm = remember(context) { context.getSystemService(ClipboardManager::class.java) }
+    var has by remember { mutableStateOf(false) }
+    fun check() { has = cm?.primaryClipDescription?.hasMimeType("image/*") == true }
+    val focused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(focused) { if (focused) check() }
+    DisposableEffect(cm) {
+        val l = ClipboardManager.OnPrimaryClipChangedListener { check() }
+        cm?.addPrimaryClipChangedListener(l)
+        onDispose { cm?.removePrimaryClipChangedListener(l) }
+    }
+    return has
+}
+
+/** Content URIs of the pictures on the clipboard (reading them grants this app access). */
+private fun clipboardImageUris(context: Context): List<Uri> {
+    val cm = context.getSystemService(ClipboardManager::class.java) ?: return emptyList()
+    val clip = cm.primaryClip ?: return emptyList()
+    if (!clip.description.hasMimeType("image/*")) return emptyList()
+    return (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+}
+
