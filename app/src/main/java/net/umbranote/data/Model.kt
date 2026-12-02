@@ -33,7 +33,10 @@ data class NoteMeta(
     val dirty: Boolean = true,
     /** Deleted locally; trashed on Drive at the next sync. */
     val deleted: Boolean = false,
-)
+) {
+    /** The same note with no Drive copy: the next sync uploads it as a new file. */
+    fun unlinked() = copy(driveId = null, driveVersion = null, driveParent = null)
+}
 
 @Serializable
 data class Index(

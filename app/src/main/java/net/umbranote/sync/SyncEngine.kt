@@ -14,7 +14,6 @@ import kotlinx.coroutines.sync.withLock
 import net.umbranote.data.Md
 import net.umbranote.data.NoteMeta
 import net.umbranote.data.NoteStore
-import net.umbranote.data.Notebook
 import net.umbranote.data.SettingsRepo
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -140,35 +139,26 @@ class SyncEngine(
                     nb.driveId != null && linkedRemote == null -> {
                         // Folder gone from Drive. Keep it only if it holds unsynced edits.
                         val notes = store.snapshot().notes.filter { it.notebookId == nb.id }
-                        if (notes.any { it.dirty }) unlinkNotebook(nb) else store.purgeNotebook(nb.id)
+                        if (notes.any { it.dirty }) store.unlinkNotebook(nb.id) else store.purgeNotebook(nb.id)
                     }
                     nb.driveId == null -> {
                         val taken = store.snapshot().notebooks.mapNotNull { it.driveId }.toSet()
                         val match = remote.firstOrNull { it.name == nb.name && it.id !in taken }
                         val id = match?.id ?: api.createFolder(nb.name, root).id
-                        store.update { idx -> idx.copy(notebooks = idx.notebooks.map { if (it.id == nb.id) it.copy(driveId = id, nameDirty = false) else it }) }
+                        store.updateNotebook(nb.id) { it.copy(driveId = id, nameDirty = false) }
                     }
                     nb.nameDirty -> {
                         api.update(nb.driveId, nb.name, DriveApi.FOLDER, null)
-                        store.update { idx -> idx.copy(notebooks = idx.notebooks.map { if (it.id == nb.id) it.copy(nameDirty = false) else it }) }
+                        store.updateNotebook(nb.id) { it.copy(nameDirty = false) }
                     }
                     linkedRemote != null && linkedRemote.name != nb.name -> {
-                        store.update { idx -> idx.copy(notebooks = idx.notebooks.map { if (it.id == nb.id) it.copy(name = linkedRemote.name) else it }) }
+                        store.updateNotebook(nb.id) { it.copy(name = linkedRemote.name) }
                     }
                 }
             }
             for (f in remote) {
-                if (store.snapshot().notebooks.none { it.driveId == f.id }) {
-                    store.update { it.copy(notebooks = it.notebooks + Notebook(NoteStore.newId(), f.name, driveId = f.id)) }
-                }
+                if (store.snapshot().notebooks.none { it.driveId == f.id }) store.addRemoteNotebook(f.name, f.id)
             }
-        }
-
-        private fun unlinkNotebook(nb: Notebook) = store.update { idx ->
-            idx.copy(
-                notebooks = idx.notebooks.map { if (it.id == nb.id) it.copy(driveId = null, nameDirty = false) else it },
-                notes = idx.notes.map { if (it.notebookId == nb.id) it.copy(driveId = null, driveVersion = null, driveParent = null, dirty = true) else it },
-            )
         }
 
         private suspend fun syncNotes() {
@@ -192,7 +182,7 @@ class SyncEngine(
                     meta.driveId == null -> if (store.read(meta.id).isNotBlank()) upload(meta)
                     r == null -> {
                         if (meta.dirty) {
-                            store.update { idx -> idx.copy(notes = idx.notes.map { if (it.id == meta.id) it.copy(driveId = null, driveVersion = null, driveParent = null) else it }) }
+                            store.updateNote(meta.id) { it.unlinked() }
                             store.note(meta.id)?.let { upload(it) }
                         } else store.purgeNote(meta.id)
                     }
@@ -223,12 +213,12 @@ class SyncEngine(
                             }
                             meta.driveMd5 == null && r.md5 != null && !meta.dirty -> {
                                 // Adopt the hash for notes synced before md5 was tracked.
-                                store.update { idx -> idx.copy(notes = idx.notes.map { if (it.id == meta.id) it.copy(driveMd5 = r.md5, driveVersion = r.version) else it }) }
+                                store.updateNote(meta.id) { it.copy(driveMd5 = r.md5, driveVersion = r.version) }
                             }
                             meta.dirty -> upload(meta)
                             parent != meta.driveParent -> {
                                 // Moved to another notebook on Drive (version unchanged).
-                                store.update { idx -> idx.copy(notes = idx.notes.map { if (it.id == meta.id) it.copy(notebookId = folderToBook.getValue(parent), driveParent = parent) else it }) }
+                                store.updateNote(meta.id) { it.copy(notebookId = folderToBook.getValue(parent), driveParent = parent) }
                             }
                         }
                     }
@@ -251,7 +241,7 @@ class SyncEngine(
                 val tmp = java.io.File(f.parentFile, "$name.part")
                 tmp.writeBytes(api.download(ra.id))
                 tmp.renameTo(f)
-                store.update { it.copy(attachments = it.attachments + (name to ra.id)) }
+                store.recordAttachment(name, ra.id)
             }
             return text
         }
@@ -272,7 +262,7 @@ class SyncEngine(
                 val f = store.attachment(name)
                 if (!f.exists()) continue
                 val id = attachmentsRemote()[name]?.id ?: api.create(name, attFolder, "image/jpeg", f.readBytes()).id
-                store.update { it.copy(attachments = it.attachments + (name to id)) }
+                store.recordAttachment(name, id)
             }
 
             val name = uniqueName(meta, parent)

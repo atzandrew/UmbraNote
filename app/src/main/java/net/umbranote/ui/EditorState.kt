@@ -12,13 +12,18 @@ import net.umbranote.data.Md
 
 /** One editable piece of a note. The note's Markdown is the blocks joined by newlines. */
 sealed class EBlock(val key: Long) {
-    class Text(key: Long, text: String, cursor: Int = text.length) : EBlock(key) {
+    /** A block you type into: plain text, or one checklist item. */
+    sealed class Editable(key: Long, text: String, cursor: Int) : EBlock(key) {
         var value by mutableStateOf(TextFieldValue(text, TextRange(cursor)))
+
+        /** Puts the cursor after the last character. */
+        fun cursorToEnd() { value = value.copy(selection = TextRange(value.text.length)) }
     }
 
-    class Check(key: Long, checked: Boolean, text: String, cursor: Int = text.length) : EBlock(key) {
+    class Text(key: Long, text: String, cursor: Int = text.length) : Editable(key, text, cursor)
+
+    class Check(key: Long, checked: Boolean, text: String, cursor: Int = text.length) : Editable(key, text, cursor) {
         var checked by mutableStateOf(checked)
-        var value by mutableStateOf(TextFieldValue(text, TextRange(cursor)))
     }
 
     class Image(key: Long, val src: String, val alt: String) : EBlock(key)
@@ -124,25 +129,20 @@ class EditorState(markdown: String) {
 
     private fun focus(b: EBlock) { focusRequest = b.key; focusedKey = b.key }
 
-    fun focusFirst() { blocks.firstOrNull { it is EBlock.Text || it is EBlock.Check }?.let(::focus) }
+    fun focusFirst() { blocks.firstOrNull { it is EBlock.Editable }?.let(::focus) }
 
     /** Cursor at [offset] (in the block's own text) and focus there. */
     fun focusAt(b: EBlock, offset: Int) {
-        when (b) {
-            is EBlock.Text -> b.value = b.value.copy(selection = TextRange(offset.coerceIn(0, b.value.text.length)))
-            is EBlock.Check -> b.value = b.value.copy(selection = TextRange(offset.coerceIn(0, b.value.text.length)))
-            else -> return
-        }
+        if (b !is EBlock.Editable) return
+        b.value = b.value.copy(selection = TextRange(offset.coerceIn(0, b.value.text.length)))
         focus(b)
     }
 
     fun focusEnd() {
         val last = blocks.last() as EBlock.Text
-        last.value = last.value.copy(selection = TextRange(last.value.text.length))
+        last.cursorToEnd()
         focus(last)
     }
-
-    // ---- Typing ----------------------------------------------------------
 
     private val listMarker = Regex("""^(\s*)([-*+]|(\d+)\.)\s""")
 
@@ -257,8 +257,7 @@ class EditorState(markdown: String) {
             blocks.removeAt(i)
             normalize()
             when (val prev = blocks.getOrNull(i - 1)) {
-                is EBlock.Check -> { prev.value = prev.value.copy(selection = TextRange(prev.value.text.length)); focus(prev) }
-                is EBlock.Text -> { prev.value = prev.value.copy(selection = TextRange(prev.value.text.length)); focus(prev) }
+                is EBlock.Editable -> { prev.cursorToEnd(); focus(prev) }
                 else -> blocks.getOrNull(i)?.let(::focus)
             }
         } else {
@@ -275,15 +274,14 @@ class EditorState(markdown: String) {
         val i = blocks.indexOf(b)
         if (i <= 0) return false
         val prev = blocks[i - 1]
-        if (i == blocks.lastIndex && prev !is EBlock.Text && prev !is EBlock.Check) {
+        if (i == blocks.lastIndex && prev !is EBlock.Editable) {
             if (prev is EBlock.Image) selectedImage = prev.key
             return true
         }
         blocks.removeAt(i)
         normalize()
         when (prev) {
-            is EBlock.Text -> { prev.value = prev.value.copy(selection = TextRange(prev.value.text.length)); focus(prev) }
-            is EBlock.Check -> { prev.value = prev.value.copy(selection = TextRange(prev.value.text.length)); focus(prev) }
+            is EBlock.Editable -> { prev.cursorToEnd(); focus(prev) }
             is EBlock.Image -> selectedImage = prev.key
             else -> {}
         }
@@ -335,8 +333,8 @@ class EditorState(markdown: String) {
     }
 
     fun wrap(marker: String) {
-        val b = focused()
-        val v = when (b) { is EBlock.Text -> b.value; is EBlock.Check -> b.value; else -> return }
+        val b = focused() as? EBlock.Editable ?: return
+        val v = b.value
         val sel = v.selection
         val t = v.text
         val next = if (sel.collapsed) {
@@ -365,7 +363,7 @@ class EditorState(markdown: String) {
                 TextRange(s + marker.length, e + marker.length),
             )
         }
-        when (b) { is EBlock.Text -> b.value = next; is EBlock.Check -> b.value = next; else -> {} }
+        b.value = next
     }
 
     /** True if a [marker] span on the cursor's line ends with its closing marker at [pos]. */

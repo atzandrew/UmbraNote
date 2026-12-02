@@ -37,9 +37,7 @@ class NoteStore(private val dir: File) {
     init {
         notesDir.mkdirs(); attachDir.mkdirs()
         var idx = runCatching { json.decodeFromString<Index>(indexFile.readText()) }.getOrNull() ?: Index()
-        if (idx.notebooks.none { !it.deleted }) {
-            idx = idx.copy(notebooks = idx.notebooks + Notebook(newId(), "Notes"))
-        }
+        idx = idx.withANotebook()
         _state = MutableStateFlow(idx)
         state = _state.asStateFlow()
         writeIndex(idx)
@@ -55,6 +53,16 @@ class NoteStore(private val dir: File) {
             writeIndex(next)
         }
         next
+    }
+
+    /** Changes the note with [id] (nothing happens if there is none). */
+    fun updateNote(id: String, fn: (NoteMeta) -> NoteMeta) = update { idx ->
+        idx.copy(notes = idx.notes.map { if (it.id == id) fn(it) else it })
+    }
+
+    /** Changes the notebook with [id] (nothing happens if there is none). */
+    fun updateNotebook(id: String, fn: (Notebook) -> Notebook) = update { idx ->
+        idx.copy(notebooks = idx.notebooks.map { if (it.id == id) fn(it) else it })
     }
 
     private fun writeIndex(idx: Index) {
@@ -97,9 +105,7 @@ class NoteStore(private val dir: File) {
         if (contents[id] == text) return
         writeFile(id, text)
         val now = System.currentTimeMillis()
-        update { idx ->
-            idx.copy(notes = idx.notes.map { if (it.id == id) it.withText(text).copy(modified = now, dirty = true) else it })
-        }
+        updateNote(id) { it.withText(text).copy(modified = now, dirty = true) }
     }
 
     fun deleteNote(id: String) {
@@ -111,10 +117,8 @@ class NoteStore(private val dir: File) {
         if (note(id) == null) dropFile(id)
     }
 
-    fun moveNote(id: String, notebookId: String) = update { idx ->
-        idx.copy(notes = idx.notes.map {
-            if (it.id == id && it.notebookId != notebookId) it.copy(notebookId = notebookId, dirty = true) else it
-        })
+    fun moveNote(id: String, notebookId: String) = updateNote(id) {
+        if (it.notebookId != notebookId) it.copy(notebookId = notebookId, dirty = true) else it
     }
 
     private fun dropFile(id: String) {
@@ -141,9 +145,7 @@ class NoteStore(private val dir: File) {
     fun renameNotebook(id: String, name: String) {
         val clean = Md.fileName(name).takeIf { name.isNotBlank() } ?: return
         val unique = uniqueNotebookName(clean, id)
-        update { idx ->
-            idx.copy(notebooks = idx.notebooks.map { if (it.id == id) it.copy(name = unique, nameDirty = it.driveId != null) else it })
-        }
+        updateNotebook(id) { it.copy(name = unique, nameDirty = it.driveId != null) }
     }
 
     /** Deletes a notebook and all its notes (locally now, on Drive at the next sync). */
@@ -153,9 +155,7 @@ class NoteStore(private val dir: File) {
             val nb = idx.notebooks.firstOrNull { it.id == id } ?: return@update idx
             val books = if (nb.driveId == null) idx.notebooks - nb
             else idx.notebooks.map { if (it.id == id) it.copy(deleted = true) else it }
-            var next = idx.copy(notebooks = books, notes = idx.notes.filter { it.notebookId != id })
-            if (next.notebooks.none { !it.deleted }) next = next.copy(notebooks = next.notebooks + Notebook(newId(), "Notes"))
-            next
+            idx.copy(notebooks = books, notes = idx.notes.filter { it.notebookId != id }).withANotebook()
         }
         doomed.forEach(::dropFile)
     }
@@ -170,23 +170,36 @@ class NoteStore(private val dir: File) {
     fun purgeNotebook(id: String) {
         val doomed = snapshot().notes.filter { it.notebookId == id }.map { it.id }
         update { idx ->
-            var next = idx.copy(notebooks = idx.notebooks.filter { it.id != id }, notes = idx.notes.filter { it.notebookId != id })
-            if (next.notebooks.none { !it.deleted }) next = next.copy(notebooks = next.notebooks + Notebook(newId(), "Notes"))
-            next
+            idx.copy(notebooks = idx.notebooks.filter { it.id != id }, notes = idx.notes.filter { it.notebookId != id }).withANotebook()
         }
         doomed.forEach(::dropFile)
     }
 
+    /** A Drive folder with no notebook here yet. */
+    fun addRemoteNotebook(name: String, driveId: String) = update { it.copy(notebooks = it.notebooks + Notebook(newId(), name, driveId = driveId)) }
+
+    /**
+     * The notebook's Drive folder is gone but it holds unsynced edits: forget the Drive links so the
+     * next pass uploads it as a new folder with its notes.
+     */
+    fun unlinkNotebook(id: String) = update { idx ->
+        idx.copy(
+            notebooks = idx.notebooks.map { if (it.id == id) it.copy(driveId = null, nameDirty = false) else it },
+            notes = idx.notes.map { if (it.notebookId == id) it.unlinked().copy(dirty = true) else it },
+        )
+    }
+
+    /** Remembers that attachment [name] is on Drive as [driveId]. */
+    fun recordAttachment(name: String, driveId: String) = update { it.copy(attachments = it.attachments + (name to driveId)) }
+
     /** Content from Drive replaces the local copy (local copy was not dirty). */
     fun applyRemote(id: String, text: String, version: String, md5: String?, parent: String, name: String, notebookId: String) {
         writeFile(id, text)
-        update { idx ->
-            idx.copy(notes = idx.notes.map {
-                if (it.id == id) it.withText(text).copy(
-                    notebookId = notebookId, driveVersion = version, driveMd5 = md5, driveParent = parent, driveName = name,
-                    dirty = false, modified = System.currentTimeMillis(),
-                ) else it
-            })
+        updateNote(id) {
+            it.withText(text).copy(
+                notebookId = notebookId, driveVersion = version, driveMd5 = md5, driveParent = parent, driveName = name,
+                dirty = false, modified = System.currentTimeMillis(),
+            )
         }
         _revisions.value = _revisions.value + (id to ((_revisions.value[id] ?: 0) + 1))
     }
@@ -201,14 +214,13 @@ class NoteStore(private val dir: File) {
     }
 
     /** Marks an upload done. Stays dirty if the note changed while uploading. */
-    fun markUploaded(id: String, driveId: String, version: String, md5: String?, parent: String, name: String, uploadedModified: Long) = update { idx ->
-        idx.copy(notes = idx.notes.map {
-            if (it.id == id) it.copy(
+    fun markUploaded(id: String, driveId: String, version: String, md5: String?, parent: String, name: String, uploadedModified: Long) =
+        updateNote(id) {
+            it.copy(
                 driveId = driveId, driveVersion = version, driveMd5 = md5, driveParent = parent, driveName = name,
                 dirty = it.dirty && it.modified != uploadedModified,
-            ) else it
-        })
-    }
+            )
+        }
 
     // ---- Attachments -----------------------------------------------------
 
@@ -242,7 +254,19 @@ class NoteStore(private val dir: File) {
         }.sortedByDescending { it.first.modified }
     }
 
+    /**
+     * Anything Drive doesn't have yet: deletions, renames, new notebooks, edited notes. A new note
+     * nobody has typed in stays local, so it doesn't count.
+     */
+    fun hasUnsynced(idx: Index = snapshot()): Boolean =
+        idx.notes.any { it.deleted || (it.dirty && (it.driveId != null || read(it.id).isNotBlank())) } ||
+            idx.notebooks.any { it.deleted || it.nameDirty || it.driveId == null }
+
     companion object {
         fun newId(): String = UUID.randomUUID().toString()
+
+        /** There is always at least one notebook to put notes in. */
+        private fun Index.withANotebook(): Index =
+            if (notebooks.any { !it.deleted }) this else copy(notebooks = notebooks + Notebook(newId(), "Notes"))
     }
 }
