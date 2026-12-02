@@ -1,5 +1,7 @@
 package net.umbranote.ui
 
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -98,20 +100,22 @@ fun MainScreen(vm: MainViewModel) {
             // The shell and the list don't change while the sheet slides, so each sits in a cached
             // layer: per frame the GPU copies them instead of redrawing shadows, grain and text.
             Box(Modifier.fillMaxSize().cachedLayer(margin = 48.dp).glass(PaneShape))
-            if (listShown) {
-                Box(
-                    Modifier
-                        .width(listW)
-                        .fillMaxHeight()
-                        // Drifts out from under the sheet a little behind it (parallax).
-                        .cachedLayer {
-                            val p = listP()
-                            alpha = p
-                            translationX = (1f - p) * 56.dp.toPx()
-                        },
-                ) {
-                    NoteListPane(vm, idx, wide, swipe)
-                }
+            // The list stays built while it's hidden: building it as it was shown, and throwing it
+            // away once hidden, each cost a dropped frame per toggle. Hidden, its layer is fully
+            // transparent, which the GPU skips, and it ignores touches that reach it past the note.
+            Box(
+                Modifier
+                    .width(listW)
+                    .fillMaxHeight()
+                    // Drifts out from under the sheet a little behind it (parallax).
+                    .cachedLayer {
+                        val p = listP()
+                        alpha = p
+                        translationX = (1f - p) * 56.dp.toPx()
+                    }
+                    .then(if (listShown) Modifier else Modifier.swallowTouches()),
+            ) {
+                NoteListPane(vm, idx, wide, swipe)
             }
             Box(
                 Modifier
@@ -167,5 +171,12 @@ fun MainScreen(vm: MainViewModel) {
 
         UndoBar(vm)
         if (vm.settingsOpen) SettingsSheet(vm)
+    }
+}
+
+/** Takes every touch that lands here before the content underneath can see it. */
+private fun Modifier.swallowTouches(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
     }
 }
