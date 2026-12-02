@@ -9,6 +9,7 @@ import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import net.umbranote.data.Md
+import kotlin.math.sign
 
 /** One editable piece of a note. The note's Markdown is the blocks joined by newlines. */
 sealed class EBlock(val key: Long) {
@@ -307,9 +308,19 @@ class EditorState(markdown: String) {
      * level deeper than the checklist item right above it.
      */
     fun indent(b: EBlock.Check, delta: Int) {
+        if (canIndent(b, delta)) b.depth += delta.sign
+    }
+
+    /** True if [indent] by [delta] would change anything (used to make a blocked swipe feel stuck). */
+    fun canIndent(b: EBlock.Check, delta: Int): Boolean = when {
+        delta > 0 -> b.depth < maxDepth(b)
+        delta < 0 -> b.depth > 0
+        else -> false
+    }
+
+    private fun maxDepth(b: EBlock.Check): Int {
         val above = blocks.getOrNull(blocks.indexOf(b) - 1) as? EBlock.Check
-        val max = above?.let { it.depth + 1 } ?: 0
-        b.depth = if (delta > 0) maxOf(b.depth, minOf(b.depth + 1, max)) else maxOf(0, b.depth - 1)
+        return above?.let { it.depth + 1 } ?: 0
     }
 
     private fun indentWidth(line: String) = line.takeWhile { it == ' ' || it == '\t' }.sumOf { if (it == '\t') 4 else 1 }

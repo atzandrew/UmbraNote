@@ -151,6 +151,46 @@ class SyncPassTest {
         assertNull(store.note(id))
     }
 
+    @Test fun undoBeforeSyncKeepsTheSameFile() {
+        val id = note("Shopping\nmilk")
+        sync()
+        val before = meta(id)
+        val fileId = before.driveId
+        store.deleteNote(id)
+        store.restoreNote(before, "Shopping\nmilk")
+        sync()
+        assertEquals(fileId, meta(id).driveId)
+        assertFalse(fileOf(id).trashed)
+        assertEquals("Shopping\nmilk", store.read(id))
+    }
+
+    @Test fun undoAfterSyncBringsTheNoteBackAsANewFile() {
+        val id = note("Shopping\nmilk")
+        sync()
+        val before = meta(id)
+        val oldFile = fileOf(id)
+        store.deleteNote(id)
+        sync() // the delete reaches Drive: old file in the bin, note purged locally
+        assertNull(store.note(id))
+        store.restoreNote(before, "Shopping\nmilk")
+        sync()
+        assertTrue(oldFile.trashed)
+        assertNotEquals(oldFile.id, meta(id).driveId)
+        assertEquals("Shopping\nmilk", fileOf(id).text)
+        assertEquals(setOf("Shopping.md"), drive.notesIn(folder("Notes")).keys)
+    }
+
+    @Test fun undoOfANeverSyncedNoteBringsItsTextBack() {
+        val id = note("Draft\nidea")
+        val before = meta(id)
+        store.deleteNote(id) // never on Drive: removed outright, file and all
+        assertNull(store.note(id))
+        store.restoreNote(before, "Draft\nidea")
+        assertEquals("Draft\nidea", store.read(id))
+        sync()
+        assertEquals("Draft\nidea", fileOf(id).text)
+    }
+
     @Test fun aRemoteDeleteRemovesTheNote() {
         val id = note("Shopping\nmilk")
         sync()

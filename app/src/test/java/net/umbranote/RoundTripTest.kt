@@ -4,6 +4,7 @@ import net.umbranote.data.Md
 import net.umbranote.ui.EBlock
 import net.umbranote.ui.EditorState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -104,5 +105,15 @@ class RoundTripTest {
         val a = s.blocks[0] as EBlock.Check
         s.indent(a, +1)
         assertEquals(0, a.depth)
+    }
+
+    @Test fun canIndentSaysWhetherASwipeWouldDoAnything() {
+        val s = EditorState("- [ ] a\n  - [ ] b\n")
+        val a = s.blocks[0] as EBlock.Check
+        val b = s.blocks[1] as EBlock.Check
+        assertFalse(s.canIndent(a, +1)) // nothing above to nest under
+        assertFalse(s.canIndent(a, -1)) // already at the left edge
+        assertFalse(s.canIndent(b, +1)) // already one level below a
+        assertTrue(s.canIndent(b, -1))
     }
 }

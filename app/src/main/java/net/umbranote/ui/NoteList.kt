@@ -2,6 +2,7 @@ package net.umbranote.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -18,12 +19,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -46,30 +50,44 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -81,6 +99,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import net.umbranote.MainViewModel
 import net.umbranote.data.Index
@@ -89,7 +108,7 @@ import net.umbranote.sync.SyncEngine
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NoteListPane(vm: MainViewModel, idx: Index, wide: Boolean) {
+fun NoteListPane(vm: MainViewModel, idx: Index, wide: Boolean, swipe: SwipeOpen) {
     val c = LocalUmbra.current
     val book = idx.notebooks.firstOrNull { it.id == vm.notebookId }
     val notes = remember(idx, vm.notebookId) { vm.notesIn(idx, vm.notebookId) }
@@ -101,6 +120,7 @@ fun NoteListPane(vm: MainViewModel, idx: Index, wide: Boolean) {
     // The pull-to-refresh spinner is only for a pull the user made. Background syncs (app start,
     // leaving a note, after edits) only show in the header icon.
     var pulled by remember { mutableStateOf(false) }
+    /** The note swiped open onto its Delete button, if any. Scrolling the list closes it. */
 
     // When a note moves to the top (it was just edited), the list would otherwise keep the old top
     // row pinned, leaving the moved note above the visible area, which looks like it vanished.
@@ -114,6 +134,7 @@ fun NoteListPane(vm: MainViewModel, idx: Index, wide: Boolean) {
         }
         lastTop = topId
     }
+    LaunchedEffect(listState.isScrollInProgress) { if (listState.isScrollInProgress) swipe.row = null }
     LaunchedEffect(pulled) {
         if (!pulled) return@LaunchedEffect
         withTimeoutOrNull(3_000) { vm.syncStatus.first { it is SyncEngine.Status.Running } }
@@ -162,6 +183,7 @@ fun NoteListPane(vm: MainViewModel, idx: Index, wide: Boolean) {
                         val nbName = idx.notebooks.firstOrNull { it.id == n.notebookId }?.name ?: ""
                         NoteRow(
                             vm, idx, n, selected = n.id == vm.openNoteId,
+                            swipe = swipe,
                             subtitle = { SnippetText(snippet, vm.query, nbName) },
                             modifier = Modifier.animateItem(),
                         ) {
@@ -172,7 +194,10 @@ fun NoteListPane(vm: MainViewModel, idx: Index, wide: Boolean) {
                     if (results.isEmpty()) item { Empty("No matches") }
                 } else {
                     items(notes, key = { it.id }) { n ->
-                        NoteRow(vm, idx, n, selected = n.id == vm.openNoteId, modifier = Modifier.animateItem(
+                        NoteRow(
+                            vm, idx, n, selected = n.id == vm.openNoteId,
+                            swipe = swipe,
+                            modifier = Modifier.animateItem(
                             fadeInSpec = spring(stiffness = 300f),
                             // Slow enough to follow a note as it moves to the top after an edit.
                             placementSpec = spring(dampingRatio = 0.9f, stiffness = 160f),
@@ -274,19 +299,30 @@ private fun SnippetText(snippet: String, query: String, notebook: String) {
     Text(text, color = c.muted, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+/**
+ * One note in the list. Swiping left slides it open onto a red Delete button (it never deletes by
+ * itself); tap the button to delete. Only one row is open at a time ([open]/[onOpenChange]), and a
+ * tap on the row, a scroll or opening another row closes it. While it's open, the slide and the
+ * glass card's shadow stay inside the row's outline, so nothing draws over the list's edge.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun NoteRow(
     vm: MainViewModel,
     idx: Index,
     n: NoteMeta,
     selected: Boolean,
+    swipe: SwipeOpen,
     modifier: Modifier = Modifier,
     subtitle: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val c = LocalUmbra.current
     var menu by remember { mutableStateOf(false) }
+    val open = swipe.row == n.id
+    fun onOpenChange(o: Boolean) {
+        if (o) swipe.row = n.id else if (swipe.row == n.id) swipe.row = null
+    }
     // Selected: a solid card lifted by a soft drop shadow, no border. Dark themes use the theme's
     // darkest colour; light themes use pure white. The card is its own layer whose alpha fades the
     // fill and the shadow together, so no half-transparent fill shows a dark shadow through it.
@@ -297,35 +333,117 @@ private fun NoteRow(
     )
     val cardCol = if (c.dark) c.backdrop else Color.White
     val shadowCol = if (c.dark) Color.Black else Color(0x552A2F45)
-    val swipe = rememberSwipeToDismissBoxState()
-    LaunchedEffect(swipe.currentValue) {
-        if (swipe.currentValue == SwipeToDismissBoxValue.EndToStart) vm.deleteNote(n.id)
+
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val reveal = with(LocalDensity.current) { DeleteReveal.toPx() }
+    /** How far the note has slid left (0 = closed, -reveal = open on the Delete button). */
+    val slide = remember { Animatable(0f) }
+    val sliding by remember { derivedStateOf { slide.value < -0.5f } }
+    var width by remember { mutableIntStateOf(0) }
+    LaunchedEffect(open) { if (!open) slide.animateTo(0f, CloseSpring) }
+    /** 0 closed .. 1 open on the Delete button. */
+    val openness = { (-slide.value / reveal).coerceIn(0f, 1f) }
+
+    fun delete() {
+        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+        scope.launch {
+            slide.animateTo(-width.toFloat(), tween(200, easing = FastOutSlowInEasing))
+            onOpenChange(false)
+            vm.deleteNote(n.id)
+        }
     }
 
-    SwipeToDismissBox(
-        state = swipe,
-        enableDismissFromStartToEnd = false,
-        modifier = modifier,
-        backgroundContent = {
-            val p = swipe.progress
-            // Rows are see-through now, so the red layer is only drawn while a swipe is under way.
-            if (swipe.dismissDirection != SwipeToDismissBoxValue.EndToStart) return@SwipeToDismissBox
-            Box(
-                Modifier.fillMaxSize().padding(vertical = 2.dp).clip(OptionShape)
-                    .background(c.danger).padding(end = 22.dp),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                Icon(
-                    Icons.Outlined.Delete, "Delete", tint = Color.White,
-                    modifier = Modifier.graphicsLayer { val s = 0.7f + 0.5f * p.coerceIn(0f, 0.6f); scaleX = s; scaleY = s },
+    Box(
+        modifier
+            .padding(vertical = 2.dp)
+            .onSizeChanged { width = it.width }
+            .then(if (sliding) Modifier.clip(OptionShape).drawWithContent {
+                drawContent()
+                // An edged frame on the row's own outline, drawn over the card: it stays put while the
+                // card slides beneath it, brightest at the top-left corner and fading along both edges.
+                val a = openness()
+                if (a <= 0f) return@drawWithContent
+                val reach = size.height * 2.2f
+                // White light on dark themes; on light ones white wouldn't show, so a faint dark line.
+                val (ink, peak) = if (c.dark) Color.White to 0.665f else Color.Black to 0.18f
+                val brush = Brush.linearGradient(
+                    0f to ink.copy(alpha = peak * a),
+                    0.5f to ink.copy(alpha = peak * 0.47f * a),
+                    1f to ink.copy(alpha = 0f),
+                    start = Offset.Zero, end = Offset(reach, reach * 0.35f),
+                )
+                // Twice the width, centred on the outline: the clip keeps the inner 1dp.
+                drawOutline(OptionShape.createOutline(size, layoutDirection, this), brush, style = Stroke(2.dp.toPx()))
+            } else Modifier)
+            .pointerInput(reveal) {
+                val tracker = VelocityTracker()
+                var raw = 0f
+                var armed = false
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        slide.updateBounds(lowerBound = null)
+                        tracker.resetTracking(); raw = slide.value; armed = raw < -reveal / 2
+                    },
+                    onDragEnd = {
+                        val v = tracker.calculateVelocity().x
+                        // A quick flick decides on its own; otherwise it's where the note was let go.
+                        val opening = when {
+                            v < -FLICK -> true
+                            v > FLICK -> false
+                            else -> slide.value < -reveal / 2
+                        }
+                        // Let go after a rightward pull: the closing spring would overshoot left past
+                        // rest and flash the Delete side for a frame or two, so it stops at rest instead.
+                        slide.updateBounds(lowerBound = if (!opening && slide.value > 0f) 0f else null)
+                        scope.launch {
+                            slide.animateTo(if (opening) -reveal else 0f, if (opening) RowSpring else CloseSpring, initialVelocity = v)
+                        }
+                        onOpenChange(opening)
+                    },
+                    onDragCancel = { scope.launch { slide.animateTo(0f, CloseSpring) }; onOpenChange(false) },
+                ) { change, dx ->
+                    change.consume()
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    raw += dx
+                    // Follows the finger to the button's width, then resists; rightwards barely gives.
+                    val shown = when {
+                        raw > 0f -> raw * 0.15f
+                        raw < -reveal -> -reveal + (raw + reveal) * 0.25f
+                        else -> raw
+                    }
+                    scope.launch { slide.snapTo(shown) }
+                    val nowArmed = raw < -reveal / 2
+                    if (nowArmed != armed) {
+                        armed = nowArmed
+                        if (nowArmed) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    }
+                }
+            },
+    ) {
+        if (sliding) DeleteBehind(
+            progress = openness, onDelete = ::delete,
+            onPlaced = { if (open) swipe.deleteButton = it },
+            modifier = Modifier.matchParentSize(),
+        )
+        Box(Modifier.graphicsLayer { translationX = slide.value }) {
+            // Sliding, the note becomes a glass card: it fades in over the first part of the slide
+            // (and out over the last part of closing), so nothing pops on or off. Its shadow lands
+            // only on the red behind it.
+            if (sliding) {
+                Box(
+                    Modifier.matchParentSize()
+                        .graphicsLayer {
+                            alpha = (openness() * 4f).coerceIn(0f, 1f)
+                            // Fade without an offscreen layer, which would cut the shadow off at the card's edge.
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                        }
+                        .glass(OptionShape, elevation = 14.dp, strong = true)
                 )
             }
-        },
-    ) {
-        Box {
             if (sel > 0.001f) {
                 Box(
-                    Modifier.matchParentSize().padding(vertical = 2.dp)
+                    Modifier.matchParentSize()
                         .graphicsLayer {
                             alpha = sel
                             val k = 0.97f + 0.03f * sel
@@ -338,10 +456,12 @@ private fun NoteRow(
                 )
             }
             Row(
-                Modifier.fillMaxWidth().padding(vertical = 2.dp)
-                    .then(if (swipe.dismissDirection == SwipeToDismissBoxValue.EndToStart) Modifier.glass(OptionShape, elevation = 0.dp, strong = true) else Modifier)
+                Modifier.fillMaxWidth()
                     .clip(OptionShape)
-                    .combinedClickable(onClick = onClick, onLongClick = { menu = true })
+                    .combinedClickable(
+                        onClick = { if (open) onOpenChange(false) else onClick() },
+                        onLongClick = { if (!open) menu = true },
+                    )
                     .padding(horizontal = 14.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -377,3 +497,47 @@ private fun NoteRow(
         }
     }
 }
+
+/** The red Delete button a note slides open onto. Its label grows in as the note uncovers it. */
+@Composable
+private fun DeleteBehind(
+    progress: () -> Float,
+    onDelete: () -> Unit,
+    onPlaced: (LayoutCoordinates) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = LocalUmbra.current
+    Box(modifier.background(c.danger)) {
+        // Only the part the note uncovers is the button.
+        Box(
+            Modifier.align(Alignment.CenterEnd).width(DeleteReveal).fillMaxHeight()
+                .onGloballyPositioned(onPlaced)
+                .clickable(onClick = onDelete),
+            contentAlignment = Alignment.Center,
+        ) {
+        Row(
+            Modifier.graphicsLayer {
+                val p = progress().coerceIn(0f, 1f)
+                alpha = p
+                val s = 0.8f + 0.2f * p
+                scaleX = s; scaleY = s
+            },
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.Delete, null, tint = Color.White, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Delete", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        }
+        }
+    }
+}
+
+/** Width of the Delete button a note slides open onto. */
+private val DeleteReveal = 104.dp
+/** Opening a row: quick, no bounce. */
+private val RowSpring = spring<Float>(dampingRatio = 1f, stiffness = 500f)
+/** Closing a row: slower, easing in to rest with the faintest settle. */
+private val CloseSpring = spring<Float>(dampingRatio = 0.85f, stiffness = 260f)
+/** Finger speed (px/s) above which a flick opens or closes a row whatever its position. */
+private const val FLICK = 900f

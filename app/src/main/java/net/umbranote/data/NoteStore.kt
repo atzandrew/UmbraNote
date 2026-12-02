@@ -117,6 +117,21 @@ class NoteStore(private val dir: File) {
         if (note(id) == null) dropFile(id)
     }
 
+    /**
+     * Puts back a note deleted moments ago (undo), given its index entry and text from just before
+     * the delete. If sync already took it off Drive, it comes back unlinked and goes up as a new file.
+     * If its notebook is gone too, it lands in the first notebook.
+     */
+    fun restoreNote(meta: NoteMeta, text: String) {
+        if (note(meta.id) != null) {
+            updateNote(meta.id) { it.copy(deleted = false) }
+            return
+        }
+        val book = notebook(meta.notebookId)?.takeIf { !it.deleted }?.id ?: snapshot().notebooks.first { !it.deleted }.id
+        writeFile(meta.id, text)
+        update { it.copy(notes = it.notes + meta.unlinked().copy(notebookId = book, deleted = false, dirty = true)) }
+    }
+
     fun moveNote(id: String, notebookId: String) = updateNote(id) {
         if (it.notebookId != notebookId) it.copy(notebookId = notebookId, dirty = true) else it
     }

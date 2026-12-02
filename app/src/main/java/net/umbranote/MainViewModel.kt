@@ -134,11 +134,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         store.write(p.first, p.second)
     }
 
+    /** A note as it was just before it was deleted, so Undo can put it back. */
+    class Deleted(val meta: NoteMeta, val text: String)
+
+    /** Notes deleted while the Undo bar has been showing; Undo restores all of them. */
+    var undoable by mutableStateOf<List<Deleted>>(emptyList())
+        private set
+
     fun deleteNote(id: String) {
-        if (id == openNoteId) { pending = null; openNoteId = null }
+        if (id == openNoteId) { flush(); openNoteId = null }
+        val meta = store.note(id) ?: return
+        undoable = undoable + Deleted(meta, store.read(id))
         store.deleteNote(id)
+        // Drive hears about it once the chance to undo has passed (each delete pushes this back).
+        sync.requestSync(UNDO_WINDOW_MS + 1_000)
+    }
+
+    fun undoDeletes() {
+        undoable.forEach { store.restoreNote(it.meta, it.text) }
+        undoable = emptyList()
         sync.requestSync(3_000)
     }
+
+    /** The Undo bar timed out: the deletes stand. */
+    fun forgetDeletes() { undoable = emptyList() }
 
     fun moveNote(id: String, nb: String) {
         flush()
@@ -202,5 +221,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         const val EDIT_SYNC_DELAY_MS = 120_000L
         const val LEAVE_SYNC_DELAY_MS = 2_000L
+        /** How long the Undo bar stays after the last delete. */
+        const val UNDO_WINDOW_MS = 5_000L
     }
 }

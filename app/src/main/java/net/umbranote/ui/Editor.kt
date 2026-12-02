@@ -4,8 +4,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -18,6 +18,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -47,10 +48,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
@@ -65,6 +68,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
@@ -76,6 +80,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
@@ -88,8 +93,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.sign
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import net.umbranote.data.Md
 
 /** Where a text field sits and how its drawn text maps back, so taps on blank page can place the cursor. */
@@ -245,9 +253,20 @@ private fun CheckBlock(state: EditorState, b: EBlock.Check, base: TextStyle, hit
     val fr = rememberBlockFocus(state, b.key)
     val textColor by animateColorAsState(if (b.checked) c.muted else c.text, tween(220), label = "checkText")
     val look = remember(c, base.fontSize) { MarkdownLook(c, base.fontSize, titleLine = false, inlineOnly = true) }
-    // Each level lines the checkbox up under the text of the item above (checkbox + gap).
-    val indent by animateDpAsState(CheckIndent * b.depth, spring(dampingRatio = 1f, stiffness = 500f), label = "checkIndent")
-    Row(Modifier.fillMaxWidth().padding(start = indent, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.Top) {
+    val density = LocalDensity.current
+    val step = with(density) { CheckIndent.toPx() }
+    // Where the item sits (its nesting, eased), and how far a sideways swipe is pulling it.
+    val indentX = remember { Animatable(b.depth * step) }
+    LaunchedEffect(b.depth, step) { indentX.animateTo(b.depth * step, spring(dampingRatio = 0.9f, stiffness = 500f)) }
+    val pull = remember { Animatable(0f) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .nestSwipe(state, b, step, indentX, pull)
+            .padding(start = with(density) { indentX.value.coerceAtLeast(0f).toDp() }, top = 2.dp, bottom = 2.dp)
+            .graphicsLayer { translationX = pull.value },
+        verticalAlignment = Alignment.Top,
+    ) {
         AnimatedCheck(
             checked = b.checked,
             onToggle = { state.toggleCheck(b) },
@@ -283,6 +302,62 @@ private fun CheckBlock(state: EditorState, b: EBlock.Check, base: TextStyle, hit
 
 /** How far one checklist nesting level moves an item right: its checkbox (22dp) plus the gap (10dp). */
 private val CheckIndent = 32.dp
+
+/**
+ * Swipe a checklist item right to nest it under the item above, left to un-nest it (as in Apple
+ * Notes). The item follows the finger up to one level, then resists; past halfway a haptic tick says
+ * "let go and it moves". A direction that can't nest any further barely gives. Only a clearly
+ * sideways drag starts this, so scrolling the note up and down still works over items.
+ *
+ * On release the pull is folded into [indentX] in the same frame, so the item glides on from where
+ * the finger left it instead of jumping back first.
+ */
+private fun Modifier.nestSwipe(
+    state: EditorState,
+    b: EBlock.Check,
+    step: Float,
+    indentX: Animatable<Float, AnimationVector1D>,
+    pull: Animatable<Float, AnimationVector1D>,
+): Modifier = composed {
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    pointerInput(b, step) {
+        var raw = 0f
+        var armed = 0
+        fun settle(commit: Boolean) {
+            val dir = armed
+            armed = 0
+            scope.launch {
+                if (commit && dir != 0) {
+                    state.indent(b, dir)
+                    indentX.snapTo(indentX.value + pull.value)
+                    pull.snapTo(0f)
+                } else {
+                    pull.animateTo(0f, spring(dampingRatio = 0.7f, stiffness = 600f))
+                }
+            }
+        }
+        detectHorizontalDragGestures(
+            onDragStart = { raw = 0f; armed = 0 },
+            onDragEnd = { settle(commit = true) },
+            onDragCancel = { settle(commit = false) },
+        ) { change, dx ->
+            change.consume()
+            raw += dx
+            val dir = raw.sign.toInt()
+            val allowed = state.canIndent(b, dir)
+            // Free up to one level (or a quarter of one when blocked), then a fifth of any extra.
+            val free = if (allowed) step else step * 0.25f
+            val shown = if (abs(raw) <= free) raw else dir * (free + (abs(raw) - free) * 0.2f)
+            scope.launch { pull.snapTo(shown) }
+            val nowArmed = if (allowed && abs(raw) > step * 0.5f) dir else 0
+            if (nowArmed != armed) {
+                armed = nowArmed
+                if (nowArmed != 0) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+            }
+        }
+    }
+}
 
 /** A round checkbox: the fill pops in with a spring and the tick draws itself. */
 @Composable

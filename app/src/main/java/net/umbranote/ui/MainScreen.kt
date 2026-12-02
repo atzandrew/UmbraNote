@@ -44,7 +44,8 @@ fun MainScreen(vm: MainViewModel) {
     val idx by vm.index.collectAsStateWithLifecycle()
     LaunchedEffect(idx) { vm.ensureNotebook(idx) }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val swipe = remember { SwipeOpen() }
+    BoxWithConstraints(with(swipe) { Modifier.fillMaxSize().closeOnTouchOutside() }) {
         Backdrop()
         val wide = maxWidth >= 600.dp
         val panelW: Dp = min(300.dp, maxWidth * 0.78f)
@@ -109,7 +110,7 @@ fun MainScreen(vm: MainViewModel) {
                             translationX = (1f - p) * 56.dp.toPx()
                         },
                 ) {
-                    NoteListPane(vm, idx, wide)
+                    NoteListPane(vm, idx, wide, swipe)
                 }
             }
             Box(
@@ -164,6 +165,7 @@ fun MainScreen(vm: MainViewModel) {
             }
         }
 
+        UndoBar(vm)
         if (vm.settingsOpen) SettingsSheet(vm)
     }
 }
