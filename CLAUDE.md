@@ -40,6 +40,6 @@ My Drive/UmbraNote/attachments/<image>.jpg    (notes link to ../attachments/<nam
 - `ui/NoteList.kt`, `ui/NotebookPanel.kt`, `ui/EditorPane.kt`, `ui/SettingsSheet.kt`.
 
 ## Status
-- Working on a real device (Galaxy Z Fold7): notes and pictures sync from phone to Drive.
+- Working on a real device: notes and pictures sync from phone to Drive.
 - Not yet checked: a Drive-side edit reaching the phone; the feel of the animations on the cover and inner screens.
 - Known gaps: nested checklist items lose their indent; text fields use the deprecated `TextFieldValue` `BasicTextField` API (it still works); sync runs in-process (no WorkManager).
