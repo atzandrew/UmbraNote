@@ -1,11 +1,15 @@
 package net.umbranote.sync
 
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -18,8 +22,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
-import java.io.IOException
-import java.util.concurrent.TimeUnit
 
 class DriveException(val code: Int, msg: String) : IOException("Drive $code: $msg")
 
@@ -27,14 +29,7 @@ class DriveException(val code: Int, msg: String) : IOException("Drive $code: $ms
 class DriveApi(
     private val token: suspend () -> String,
     private val invalidateToken: suspend () -> Unit,
-) {
-    data class DFile(
-        val id: String, val name: String, val mime: String, val version: String, val parents: List<String>,
-        /** Content hash; only set for binary (non-Google-Docs) files. */
-        val md5: String? = null,
-    ) {
-        val isFolder get() = mime == FOLDER
-    }
+) : Drive {
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
@@ -60,21 +55,22 @@ class DriveApi(
         @Suppress("UNREACHABLE_CODE") ByteArray(0)
     }
 
-    private fun parse(bytes: ByteArray): DFile = parseObj(json.parseToJsonElement(bytes.decodeToString()).jsonObject)
+    private fun parse(bytes: ByteArray): DriveFile = parseObj(json.parseToJsonElement(bytes.decodeToString()).jsonObject)
 
-    private fun parseObj(o: JsonObject) = DFile(
+    private fun parseObj(o: JsonObject) = DriveFile(
         id = o["id"]!!.jsonPrimitive.content,
         name = o["name"]?.jsonPrimitive?.content ?: "",
         mime = o["mimeType"]?.jsonPrimitive?.content ?: "",
         version = o["version"]?.jsonPrimitive?.content ?: "",
         parents = o["parents"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList(),
         md5 = o["md5Checksum"]?.jsonPrimitive?.content,
+        trashed = o["trashed"]?.jsonPrimitive?.booleanOrNull ?: false,
     )
 
     private fun q(s: String) = s.replace("\\", "\\\\").replace("'", "\\'")
 
-    suspend fun list(query: String): List<DFile> {
-        val out = mutableListOf<DFile>()
+    suspend fun list(query: String): List<DriveFile> {
+        val out = mutableListOf<DriveFile>()
         var page: String? = null
         do {
             val url = base.toHttpUrl().newBuilder()
@@ -91,26 +87,26 @@ class DriveApi(
         return out
     }
 
-    suspend fun children(folderId: String) = list("'${q(folderId)}' in parents and trashed = false")
+    override suspend fun children(folderId: String) = list("'${q(folderId)}' in parents and trashed = false")
 
-    suspend fun get(id: String): DFile? = try {
+    override suspend fun get(id: String): DriveFile? = try {
         parse(call { it.url("$base/$id?fields=$fileFields,trashed".toHttpUrl()) })
     } catch (e: DriveException) {
         if (e.code == 404) null else throw e
     }
 
-    suspend fun findFolder(name: String, parent: String): DFile? =
-        list("name = '${q(name)}' and '${q(parent)}' in parents and mimeType = '$FOLDER' and trashed = false").firstOrNull()
+    override suspend fun findFolder(name: String, parent: String): DriveFile? =
+        list("name = '${q(name)}' and '${q(parent)}' in parents and mimeType = '$FOLDER_MIME' and trashed = false").firstOrNull()
 
-    suspend fun createFolder(name: String, parent: String): DFile {
+    override suspend fun createFolder(name: String, parent: String): DriveFile {
         val meta = buildJsonObject {
-            put("name", name); put("mimeType", FOLDER)
-            put("parents", buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive(parent)) })
+            put("name", name); put("mimeType", FOLDER_MIME)
+            put("parents", buildJsonArray { add(JsonPrimitive(parent)) })
         }
         return parse(call { it.url("$base?fields=$fileFields".toHttpUrl()).post(meta.toString().toRequestBody(JSON)) })
     }
 
-    suspend fun download(id: String): ByteArray = call { it.url("$base/$id?alt=media".toHttpUrl()) }
+    override suspend fun download(id: String): ByteArray = call { it.url("$base/$id?alt=media".toHttpUrl()) }
 
     private fun multipart(meta: JsonObject, mime: String, bytes: ByteArray): RequestBody =
         MultipartBody.Builder().setType("multipart/related".toMediaType())
@@ -118,20 +114,19 @@ class DriveApi(
             .addPart(bytes.toRequestBody(mime.toMediaType()))
             .build()
 
-    suspend fun create(name: String, parent: String, mime: String, bytes: ByteArray): DFile {
+    override suspend fun create(name: String, parent: String, mime: String, bytes: ByteArray): DriveFile {
         val meta = buildJsonObject {
             put("name", name); put("mimeType", mime)
-            put("parents", buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive(parent)) })
+            put("parents", buildJsonArray { add(JsonPrimitive(parent)) })
         }
         val url = "$upload?uploadType=multipart&fields=$fileFields".toHttpUrl()
         return parse(call { it.url(url).post(multipart(meta, mime, bytes)) })
     }
 
-    /** Updates content, name and/or parent folder of a file. */
-    suspend fun update(
+    override suspend fun update(
         id: String, name: String?, mime: String, bytes: ByteArray?,
-        addParent: String? = null, removeParent: String? = null,
-    ): DFile {
+        addParent: String?, removeParent: String?,
+    ): DriveFile {
         val meta = buildJsonObject { name?.let { put("name", it) } }
         val url: HttpUrl = (if (bytes != null) "$upload/$id" else "$base/$id").toHttpUrl().newBuilder()
             .apply { if (bytes != null) addQueryParameter("uploadType", "multipart") }
@@ -144,7 +139,7 @@ class DriveApi(
         return parse(call { it.url(url).patch(body) })
     }
 
-    suspend fun trash(id: String) {
+    override suspend fun trash(id: String) {
         try {
             call { it.url("$base/$id?fields=id".toHttpUrl()).patch("""{"trashed":true}""".toRequestBody(JSON)) }
         } catch (e: DriveException) {
@@ -153,7 +148,6 @@ class DriveApi(
     }
 
     companion object {
-        const val FOLDER = "application/vnd.google-apps.folder"
         val JSON = "application/json; charset=UTF-8".toMediaType()
     }
 }

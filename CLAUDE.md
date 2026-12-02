@@ -12,7 +12,7 @@ Android notes app in the style of Apple Notes. Notes are stored as Markdown and 
 ## Build, test, install
 ```
 ./gradlew assembleDebug
-./gradlew testDebugUnitTest          # Markdown round-trip tests
+./gradlew testDebugUnitTest          # editor round trip, hidden Markdown, sync decisions
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -30,7 +30,7 @@ My Drive/UmbraNote/attachments/<image>.jpg    (notes link to ../attachments/<nam
 ## Code map
 - `data/NoteStore.kt`: local source of truth: `files/umbra/notes/<uuid>.md`, `index.json` (notebooks, note metadata, Drive ids and versions, dirty and deleted flags), `attachments/`.
 - `data/Md.kt`: Markdown helpers (title and preview, table rows, attachment refs, file names).
-- `sync/SyncEngine.kt`: one pass reconciles folders to notebooks, then files to notes, matched by Drive file id and version. Remote changes are detected by `md5Checksum`, not `version` (Drive bumps `version` on its own after uploads, which used to create a conflict on every edit). If a note's content changed on both sides, both are kept (the Drive copy becomes "<title> (conflict)"). Runs on app start and stop, ~2 s after leaving an edited note, 2 min after the last edit, and on pull-to-refresh. A new request never cancels a running pass; it queues one more pass after it. The pull-to-refresh spinner shows only for user pulls; background syncs show in the header icon (spinning while running, dotted cloud while local changes are pending).
+- `sync/SyncPass.kt`: one sync pass (pure logic over `NoteStore` + the `Drive` interface in `sync/Drive.kt`; `sync/DriveApi.kt` is the real Google client). `sync/SyncEngine.kt` decides when passes run and holds the token. One pass reconciles folders to notebooks, then files to notes, matched by Drive file id and version. Remote changes are detected by `md5Checksum`, not `version` (Drive bumps `version` on its own after uploads, which used to create a conflict on every edit). If a note's content changed on both sides, both are kept (the Drive copy becomes "<title> (conflict)"). Runs on app start and stop, ~2 s after leaving an edited note, 2 min after the last edit, and on pull-to-refresh. A new request never cancels a running pass; it queues one more pass after it. The pull-to-refresh spinner shows only for user pulls; background syncs show in the header icon (spinning while running, dotted cloud while local changes are pending).
 - `ui/EditorState.kt`: the note as blocks (Text, Check, Image, Table) and back to Markdown. The tests in `app/src/test` guard the round trip.
 - `ui/Editor.kt`: block composables, Markdown styling (`MarkdownLook`: hides `#`, `>`, `**`, `*`, `_`, `~~`, backticks on screen via an offset mapping; the stored text keeps them), animated checkbox.
 - Format buttons with no selection set a pending style that wraps the next typed text (`EditorState.applyPending`); `app/src/test/.../HiddenMarkdownTest.kt` covers the mapping and these edits.
@@ -41,6 +41,7 @@ My Drive/UmbraNote/attachments/<image>.jpg    (notes link to ../attachments/<nam
 - `ui/Design.kt`: shared spacing (`Gap`), shapes (`PaneShape`, `OptionShape`) and springs (`panelSpring`, `sheetSpring`).
 - `ui/Common.kt`: pieces used by several screens (`ComposeButton`, `NoteActionsMenu`, `friendlyDate`). `ui/SyncIcon.kt`: the header sync indicator.
 - `ui/NoteList.kt`, `ui/NotebookPanel.kt`, `ui/EditorPane.kt`, `ui/SettingsSheet.kt`.
+- Tests: `app/src/test/.../sync/SyncPassTest.kt` runs `SyncPass` against `FakeDrive` (in-memory Drive with `remote…` helpers for changes made on another device). Any change to sync logic gets a test there: set up both sides, run a pass, check both sides.
 - Conventions: screens talk to `MainViewModel`, never to `NoteStore`/`SyncEngine` directly. Index changes go through `NoteStore` methods (`updateNote`, `updateNotebook`, ...), not hand-built `Index.copy(...)` in callers. Colours come from `LocalUmbra` (`c.danger` for destructive actions), not inline hex.
 
 ## Status
