@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -96,10 +97,18 @@ fun SettingsSheet(vm: MainViewModel) {
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Accents.forEachIndexed { i, col ->
                     val ring by animateDpAsState(if (prefs.accent == i) 3.dp else 0.dp, spring(dampingRatio = 0.5f), label = "ring")
+                    // Drawn, not clipped + bordered: a 0dp border still paints a hairline, which made
+                    // every unselected swatch look scratchy on dark themes.
                     Box(
-                        Modifier.size(34.dp).clip(CircleShape).border(ring, c.text, CircleShape)
-                            .padding(ring + 2.dp).clip(CircleShape).background(col)
-                            .clickable { vm.updatePrefs { it.copy(accent = i) } },
+                        Modifier.size(34.dp).clip(CircleShape)
+                            .clickable { vm.updatePrefs { it.copy(accent = i) } }
+                            .drawBehind {
+                                val r = size.minDimension / 2f
+                                val ringPx = ring.toPx()
+                                if (ringPx > 0.5f) drawCircle(c.text, r - ringPx / 2f, style = androidx.compose.ui.graphics.drawscope.Stroke(ringPx))
+                                val gap = if (ringPx > 0.5f) 2.dp.toPx() else 0f
+                                drawCircle(col, r - ringPx - gap)
+                            },
                     )
                 }
             }
@@ -107,8 +116,8 @@ fun SettingsSheet(vm: MainViewModel) {
             Section("Font")
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FontChoice.entries.forEach { f ->
-                    val fam = when (f) { FontChoice.Sans -> FontFamily.SansSerif; FontChoice.Serif -> FontFamily.Serif; FontChoice.Mono -> FontFamily.Monospace }
-                    Choice(f.label, prefs.font == f, Modifier.weight(1f), fam) { vm.updatePrefs { it.copy(font = f) } }
+                    val fam = familyFor(f)
+                    Choice(f.label, prefs.font == f, Modifier.weight(1f), fam, size = 18.sp) { vm.updatePrefs { it.copy(font = f) } }
                 }
             }
 
@@ -160,12 +169,15 @@ private fun Section(title: String) {
 }
 
 @Composable
-private fun Choice(label: String, selected: Boolean, modifier: Modifier, family: FontFamily? = null, onClick: () -> Unit) {
+private fun Choice(
+    label: String, selected: Boolean, modifier: Modifier, family: FontFamily? = null,
+    size: androidx.compose.ui.unit.TextUnit = 13.sp, onClick: () -> Unit,
+) {
     val c = LocalUmbra.current
     val bg by animateColorAsState(if (selected) c.accent else c.faint.copy(alpha = 0.5f), label = "choice")
     val fg by animateColorAsState(if (selected) (if (c.dark) Color.Black else Color.White) else c.text, label = "choiceFg")
     Box(
         modifier.clip(OptionShape).background(bg).clickable(onClick = onClick).padding(vertical = 10.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(label, color = fg, fontSize = 13.sp, fontFamily = family, maxLines = 1) }
+    ) { Text(label, color = fg, fontSize = size, fontFamily = family, maxLines = 1) }
 }

@@ -7,20 +7,20 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 enum class ThemeMode(val label: String) { System("Auto"), Light("Light"), Dark("Dark"), Sepia("Sepia"), Midnight("Midnight") }
-enum class FontChoice(val label: String) { Sans("Sans"), Serif("Serif"), Mono("Mono") }
+enum class FontChoice(val label: String) { Nunito("Nunito"), Garamond("EB Garamond") }
 
 val Accents = listOf(
     Color(0xFF4293F5), // blue (default)
     Color(0xFFE8B04B), // amber
-    Color(0xFF30D158), // green
+    Color(0xFF7FB533), // green
     Color(0xFFFF375F), // pink
-    Color(0xFFBF5AF2), // purple
+    Color(0xFFAC41F2), // purple
     Color(0xFF40C8E0), // teal
 )
 
 data class Prefs(
     val theme: ThemeMode = ThemeMode.System,
-    val font: FontChoice = FontChoice.Sans,
+    val font: FontChoice = FontChoice.Nunito,
     val fontSize: Float = 17f,
     val accent: Int = 0,
     val driveEnabled: Boolean = false,
@@ -35,7 +35,7 @@ class SettingsRepo(context: Context) {
 
     private fun load() = Prefs(
         theme = runCatching { ThemeMode.valueOf(sp.getString("theme", null)!!) }.getOrDefault(ThemeMode.System),
-        font = runCatching { FontChoice.valueOf(sp.getString("font", null)!!) }.getOrDefault(FontChoice.Sans),
+        font = runCatching { FontChoice.valueOf(sp.getString("font", null)!!) }.getOrDefault(FontChoice.Nunito), // older Sans/Serif/Mono values fall back here
         fontSize = sp.getFloat("fontSize", 17f),
         accent = sp.getInt("accent", 0),
         driveEnabled = sp.getBoolean("driveEnabled", false),

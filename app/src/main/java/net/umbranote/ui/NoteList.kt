@@ -84,6 +84,10 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.lerp
 import net.umbranote.MainViewModel
 import net.umbranote.data.Index
 import net.umbranote.data.NoteMeta
@@ -115,6 +119,7 @@ fun NoteListPane(vm: MainViewModel, idx: Index, wide: Boolean) {
     val searching = vm.query.isNotBlank()
     val results = remember(idx, vm.query) { vm.store.search(vm.query) }
     val status by vm.syncStatus.collectAsStateWithLifecycle()
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     // The pull-to-refresh spinner is only for a pull the user made. Background syncs (app start,
     // leaving a note, after edits) only show in the header icon.
     // Anything Drive doesn't have yet. New notes nobody has typed in stay local, so they don't count.
@@ -123,6 +128,19 @@ fun NoteListPane(vm: MainViewModel, idx: Index, wide: Boolean) {
             idx.notebooks.any { it.deleted || it.nameDirty || it.driveId == null }
     }
     var pulled by remember { mutableStateOf(false) }
+
+    // When a note moves to the top (it was just edited), the list would otherwise keep the old top
+    // row pinned, leaving the moved note above the visible area, which looks like it vanished.
+    // Scroll smoothly up with it instead.
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val topId = if (searching) null else notes.firstOrNull()?.id
+    var lastTop by remember { mutableStateOf(topId) }
+    LaunchedEffect(topId) {
+        if (topId != null && lastTop != null && topId != lastTop) {
+            listState.animateScrollToItem(0)
+        }
+        lastTop = topId
+    }
     LaunchedEffect(pulled) {
         if (!pulled) return@LaunchedEffect
         withTimeoutOrNull(3_000) { vm.syncStatus.first { it is SyncEngine.Status.Running } }
@@ -165,7 +183,7 @@ fun NoteListPane(vm: MainViewModel, idx: Index, wide: Boolean) {
             onRefresh = { pulled = true; vm.syncNow() },
             modifier = Modifier.weight(1f),
         ) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
                 if (searching) {
                     items(results, key = { it.first.id }) { (n, snippet) ->
                         val nbName = idx.notebooks.firstOrNull { it.id == n.notebookId }?.name ?: ""
@@ -183,8 +201,14 @@ fun NoteListPane(vm: MainViewModel, idx: Index, wide: Boolean) {
                     items(notes, key = { it.id }) { n ->
                         NoteRow(vm, idx, n, selected = n.id == vm.openNoteId, modifier = Modifier.animateItem(
                             fadeInSpec = spring(stiffness = 300f),
-                            placementSpec = spring(dampingRatio = 0.8f, stiffness = 380f),
-                        )) { vm.openNote(n.id, !wide) }
+                            // Slow enough to follow a note as it moves to the top after an edit.
+                            placementSpec = spring(dampingRatio = 0.9f, stiffness = 160f),
+                        )) {
+                            // Leaving an empty search for a note drops its focus (and the keyboard).
+                            // With something typed, the search stays as it is.
+                            if (vm.query.isBlank()) focusManager.clearFocus()
+                            vm.openNote(n.id, !wide)
+                        }
                     }
                     if (notes.isEmpty()) item { Empty("No notes yet") }
                 }
@@ -289,23 +313,38 @@ private fun DottedCloud(color: Color, modifier: Modifier = Modifier) {
 @Composable
 private fun SearchField(query: String, onQuery: (String) -> Unit) {
     val c = LocalUmbra.current
+    val fr = remember { androidx.compose.ui.focus.FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    // Active: the box brightens and its border lightens. A short, even ease; nothing bounces.
+    val k by animateFloatAsState(
+        if (focused) 1f else 0f,
+        androidx.compose.animation.core.tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        label = "searchFocus",
+    )
+    val bg = if (c.dark) lerp(Color.Black.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f), k)
+        else lerp(Color.White.copy(alpha = 0.55f), Color.White, k)
+    val edge = if (c.dark) lerp(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.42f), k)
+        else lerp(Color.Black.copy(alpha = 0.14f), Color.Black.copy(alpha = 0.08f), k)
+
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
-            // Recessed into the pane: darker than the glass (lighter on light themes), thin edge.
-            .clip(RectangleShape).background(if (c.dark) Color.Black.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.55f))
-            .border(1.dp, c.edge.copy(alpha = c.edge.alpha * 0.5f), RectangleShape)
+            .clip(OptionShape)
+            .background(bg)
+            .border(1.dp, edge, OptionShape)
+            // The whole box takes the tap, not just the text.
+            .clickable(remember { MutableInteractionSource() }, indication = null) { fr.requestFocus() }
             .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Outlined.Search, null, tint = c.muted, modifier = Modifier.size(20.dp))
+        Icon(Icons.Outlined.Search, null, tint = lerp(c.muted, c.text, 0.35f * k), modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(8.dp))
         Box(Modifier.weight(1f)) {
-            if (query.isEmpty()) Text("Search", color = c.muted, fontSize = 16.sp)
+            if (query.isEmpty()) Text("Search", color = c.muted, fontSize = 16.sp, modifier = Modifier.graphicsLayer { alpha = 1f - 0.3f * k })
             BasicTextField(
                 query, onQuery, singleLine = true,
-                textStyle = TextStyle(color = c.text, fontSize = 16.sp),
+                textStyle = TextStyle(color = c.text, fontSize = 16.sp, fontFamily = LocalUmbraType.current.family),
                 cursorBrush = SolidColor(c.accent),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().focusRequester(fr).onFocusChanged { focused = it.isFocused },
             )
         }
         AnimatedVisibility(query.isNotEmpty(), enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
@@ -359,12 +398,14 @@ private fun NoteRow(
     var moveMenu by remember { mutableStateOf(false) }
     // Selected: a dense accent fill with a border darker than the accent, so it reads as pressed in.
     // Selected: a solid card lifted by a soft drop shadow, no border. Dark themes use the theme's
-    // darkest colour; light themes use pure white.
-    val bg by animateColorAsState(
-        when { !selected -> Color.Transparent; c.dark -> c.backdrop; else -> Color.White },
-        label = "rowBg",
+    // darkest colour; light themes use pure white. The card is its own layer whose alpha fades the
+    // fill and the shadow together, so no half-transparent fill shows a dark shadow through it.
+    val sel by animateFloatAsState(
+        if (selected) 1f else 0f,
+        androidx.compose.animation.core.tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        label = "rowSel",
     )
-    val lift by androidx.compose.animation.core.animateDpAsState(if (selected) 6.dp else 0.dp, label = "rowLift")
+    val cardCol = if (c.dark) c.backdrop else Color.White
     val shadowCol = if (c.dark) Color.Black else Color(0x552A2F45)
     val swipe = rememberSwipeToDismissBoxState()
     LaunchedEffect(swipe.currentValue) {
@@ -392,12 +433,24 @@ private fun NoteRow(
         },
     ) {
         Box {
+            if (sel > 0.001f) {
+                Box(
+                    Modifier.matchParentSize().padding(vertical = 2.dp)
+                        .graphicsLayer {
+                            alpha = sel
+                            val k = 0.97f + 0.03f * sel
+                            scaleX = k; scaleY = k
+                            shadowElevation = 6.dp.toPx()
+                            shape = OptionShape; clip = true
+                            ambientShadowColor = shadowCol; spotShadowColor = shadowCol
+                        }
+                        .background(cardCol)
+                )
+            }
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 2.dp)
                     .then(if (swipe.dismissDirection == SwipeToDismissBoxValue.EndToStart) Modifier.glass(OptionShape, elevation = 0.dp, strong = true) else Modifier)
-                    .shadow(lift, OptionShape, clip = false, ambientColor = shadowCol, spotColor = shadowCol)
                     .clip(OptionShape)
-                    .background(bg)
                     .combinedClickable(onClick = onClick, onLongClick = { menu = true })
                     .padding(horizontal = 14.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,

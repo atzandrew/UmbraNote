@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
@@ -121,8 +122,9 @@ fun EditorPane(vm: MainViewModel, idx: Index, wide: Boolean) {
                                 scaleIn(spring(dampingRatio = 0.78f, stiffness = 380f), initialScale = 0.94f) +
                                 fadeIn(tween(200))) togetherWith
                                 (fadeOut(tween(110)) + scaleOut(tween(160), targetScale = 0.97f))
-                        else -> (fadeIn(tween(220, delayMillis = 40)) + slideInVertically(spring(stiffness = 420f)) { 40 }) togetherWith
-                            (fadeOut(tween(110)) + slideOutVertically(tween(160)) { -20 })
+                        // Old and new overlap for the whole fade, so there's no moment of empty page.
+                        else -> (fadeIn(tween(220)) + slideInVertically(tween(260)) { 24 }) togetherWith
+                            (fadeOut(tween(220)) + slideOutVertically(tween(260)) { -12 })
                     }
                 },
                 label = "note",
@@ -184,14 +186,21 @@ private fun FormatBar(onAction: (Fmt) -> Unit) {
     val c = LocalUmbra.current
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)
-            .glass(RectangleShape, elevation = 12.dp, strong = true),
+            // One solid, grained surface: rounded, no outline, no sheen.
+            .glass(
+                androidx.compose.foundation.shape.RoundedCornerShape(14.dp), elevation = 12.dp, lit = false,
+                // A step lighter than the panes around it: lifted grey on dark themes, white on light.
+                fill = if (c.dark) androidx.compose.ui.graphics.lerp(c.glassStrong.copy(alpha = 1f), Color.White, 0.09f) else Color.White,
+            ),
     ) {
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-        ) {
+        // Equal slots across the full width, so every button fits; no sideways scrolling.
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Fmt.entries.forEach { f ->
-                IconButton(onClick = { onAction(f) }) { Icon(f.icon, f.label, tint = if (f == Fmt.Hide) c.muted else c.accent) }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    IconButton(onClick = { onAction(f) }, modifier = Modifier.size(42.dp)) {
+                        Icon(f.icon, f.label, tint = if (f == Fmt.Hide) c.muted else c.accent)
+                    }
+                }
             }
         }
     }

@@ -143,7 +143,7 @@ private fun NewNotebookField(onDone: (String) -> Unit) {
             if (name.isEmpty()) Text("Name", color = c.muted, fontSize = 16.sp)
             BasicTextField(
                 name, { name = it }, singleLine = true,
-                textStyle = TextStyle(color = c.text, fontSize = 16.sp),
+                textStyle = TextStyle(color = c.text, fontSize = 16.sp, fontFamily = LocalUmbraType.current.family),
                 cursorBrush = SolidColor(c.accent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { onDone(name) }),

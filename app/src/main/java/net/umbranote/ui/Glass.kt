@@ -76,6 +76,8 @@ fun Modifier.glass(
     fill: Color? = null,
     /** 0..1: extra white light on the top-left corner and edges, to set a pane apart from its neighbour. */
     highlight: Float = 0f,
+    /** False for a flat, solid surface: no top sheen and no edge line (grain and shadow stay). */
+    lit: Boolean = true,
 ): Modifier = composed {
     val c = LocalUmbra.current
     this
@@ -98,7 +100,7 @@ fun Modifier.glass(
         }
         .clip(shape)
         .background(fill ?: if (strong) c.glassStrong else c.glass)
-        .background(Brush.verticalGradient(0f to c.sheen, 0.35f to Color.Transparent))
+        .then(if (lit) Modifier.background(Brush.verticalGradient(0f to c.sheen, 0.35f to Color.Transparent)) else Modifier)
         .drawBehind {
             drawRect(grain, alpha = if (c.dark) 0.035f else 0.05f, blendMode = BlendMode.Overlay)
             if (highlight > 0f) {
@@ -107,14 +109,15 @@ fun Modifier.glass(
                 drawRect(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.10f * highlight), Color.Transparent), Offset.Zero, r))
             }
         }
-        .border(
+        // Dp 0 would still draw a hairline, so a flat surface skips the border altogether.
+        .then(if (!lit) Modifier else Modifier.border(
             if (highlight > 0f) 0.5.dp else 1.dp,
             if (highlight > 0f) Brush.linearGradient(
-                0f to Color.White.copy(alpha = 0.90f * highlight),
-                0.22f to Color.White.copy(alpha = 0.30f * highlight),
+                0f to Color.White.copy(alpha = 0.60f * highlight),
+                0.22f to Color.White.copy(alpha = 0.20f * highlight),
                 0.5f to c.edge.copy(alpha = c.edge.alpha * 0.4f),
                 1f to c.edge.copy(alpha = c.edge.alpha * 0.5f),
             ) else Brush.linearGradient(listOf(c.edge, c.edge.copy(alpha = c.edge.alpha * 0.25f), c.edge.copy(alpha = c.edge.alpha * 0.5f))),
             shape,
-        )
+        ))
 }

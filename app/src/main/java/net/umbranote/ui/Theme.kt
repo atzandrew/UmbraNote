@@ -11,6 +11,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.Typography
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
+import net.umbranote.R
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -51,7 +57,7 @@ data class UmbraColors(
 data class UmbraType(val family: FontFamily, val size: TextUnit)
 
 val LocalUmbra = staticCompositionLocalOf<UmbraColors> { error("no theme") }
-val LocalUmbraType = staticCompositionLocalOf { UmbraType(FontFamily.SansSerif, 17.sp) }
+val LocalUmbraType = staticCompositionLocalOf { UmbraType(FontFamily.Default, 17.sp) }
 
 fun palette(mode: ThemeMode, systemDark: Boolean, accent: Color): UmbraColors {
     val m = if (mode == ThemeMode.System) (if (systemDark) ThemeMode.Dark else ThemeMode.Light) else mode
@@ -107,14 +113,11 @@ fun UmbraTheme(prefs: Prefs, content: @Composable () -> Unit) {
         onSurface = c.text, onBackground = c.text, surfaceContainer = c.glassStrong, surfaceContainerHigh = c.glassStrong,
         surfaceContainerLow = c.glassStrong, onSurfaceVariant = c.muted, outline = c.muted, outlineVariant = c.faint,
     )
-    val family = when (prefs.font) {
-        FontChoice.Sans -> FontFamily.SansSerif
-        FontChoice.Serif -> FontFamily.Serif
-        FontChoice.Mono -> FontFamily.Monospace
-    }
+    val family = familyFor(prefs.font)
     val sq = androidx.compose.foundation.shape.RoundedCornerShape(0.dp)
     val square = androidx.compose.material3.Shapes(extraSmall = sq, small = sq, medium = sq, large = sq, extraLarge = sq)
-    MaterialTheme(colorScheme = scheme, shapes = square) {
+    // The chosen font applies to all text, not only notes: every Material text style uses it.
+    MaterialTheme(colorScheme = scheme, shapes = square, typography = typographyIn(family)) {
         CompositionLocalProvider(
             LocalUmbra provides c,
             LocalUmbraType provides UmbraType(family, prefs.fontSize.sp),
@@ -122,4 +125,35 @@ fun UmbraTheme(prefs: Prefs, content: @Composable () -> Unit) {
             content = content,
         )
     }
+}
+
+/** One variable-font file, pinned to a weight. */
+private fun varFont(res: Int, weight: Int, italic: Boolean) = Font(
+    res, FontWeight(weight), if (italic) FontStyle.Italic else FontStyle.Normal,
+    variationSettings = FontVariation.Settings(FontVariation.weight(weight)),
+)
+
+private fun bundled(upright: Int, italic: Int) = FontFamily(
+    listOf(300, 400, 500, 600, 700, 800).flatMap { w -> listOf(varFont(upright, w, false), varFont(italic, w, true)) }
+)
+
+private val Nunito by lazy { bundled(R.font.nunito, R.font.nunito_italic) }
+private val Garamond by lazy { bundled(R.font.eb_garamond, R.font.eb_garamond_italic) }
+
+fun familyFor(choice: FontChoice): FontFamily = when (choice) {
+    FontChoice.Nunito -> Nunito
+    FontChoice.Garamond -> Garamond
+}
+
+private fun typographyIn(f: FontFamily) = Typography().run {
+    copy(
+        displayLarge = displayLarge.copy(fontFamily = f), displayMedium = displayMedium.copy(fontFamily = f),
+        displaySmall = displaySmall.copy(fontFamily = f), headlineLarge = headlineLarge.copy(fontFamily = f),
+        headlineMedium = headlineMedium.copy(fontFamily = f), headlineSmall = headlineSmall.copy(fontFamily = f),
+        titleLarge = titleLarge.copy(fontFamily = f), titleMedium = titleMedium.copy(fontFamily = f),
+        titleSmall = titleSmall.copy(fontFamily = f), bodyLarge = bodyLarge.copy(fontFamily = f),
+        bodyMedium = bodyMedium.copy(fontFamily = f), bodySmall = bodySmall.copy(fontFamily = f),
+        labelLarge = labelLarge.copy(fontFamily = f), labelMedium = labelMedium.copy(fontFamily = f),
+        labelSmall = labelSmall.copy(fontFamily = f),
+    )
 }
