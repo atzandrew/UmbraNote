@@ -28,7 +28,11 @@ class DriveApi(
     private val token: suspend () -> String,
     private val invalidateToken: suspend () -> Unit,
 ) {
-    data class DFile(val id: String, val name: String, val mime: String, val version: String, val parents: List<String>) {
+    data class DFile(
+        val id: String, val name: String, val mime: String, val version: String, val parents: List<String>,
+        /** Content hash; only set for binary (non-Google-Docs) files. */
+        val md5: String? = null,
+    ) {
         val isFolder get() = mime == FOLDER
     }
 
@@ -37,7 +41,7 @@ class DriveApi(
     private val json = Json { ignoreUnknownKeys = true }
     private val base = "https://www.googleapis.com/drive/v3/files"
     private val upload = "https://www.googleapis.com/upload/drive/v3/files"
-    private val fileFields = "id,name,mimeType,version,parents"
+    private val fileFields = "id,name,mimeType,version,parents,md5Checksum"
 
     private suspend fun call(build: (Request.Builder) -> Request.Builder): ByteArray = withContext(Dispatchers.IO) {
         var retried = false
@@ -64,6 +68,7 @@ class DriveApi(
         mime = o["mimeType"]?.jsonPrimitive?.content ?: "",
         version = o["version"]?.jsonPrimitive?.content ?: "",
         parents = o["parents"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList(),
+        md5 = o["md5Checksum"]?.jsonPrimitive?.content,
     )
 
     private fun q(s: String) = s.replace("\\", "\\\\").replace("'", "\\'")

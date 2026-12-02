@@ -30,9 +30,10 @@ My Drive/UmbraNote/attachments/<image>.jpg    (notes link to ../attachments/<nam
 ## Code map
 - `data/NoteStore.kt`: local source of truth: `files/umbra/notes/<uuid>.md`, `index.json` (notebooks, note metadata, Drive ids and versions, dirty and deleted flags), `attachments/`.
 - `data/Md.kt`: Markdown helpers (title and preview, table rows, attachment refs, file names).
-- `sync/SyncEngine.kt`: one pass reconciles folders to notebooks, then files to notes, matched by Drive file id and version. If a note changed on both sides, both are kept (the Drive copy becomes "<title> (conflict)"). Runs on app start and stop, 15 s after edits, and on pull-to-refresh.
+- `sync/SyncEngine.kt`: one pass reconciles folders to notebooks, then files to notes, matched by Drive file id and version. Remote changes are detected by `md5Checksum`, not `version` (Drive bumps `version` on its own after uploads, which used to create a conflict on every edit). If a note's content changed on both sides, both are kept (the Drive copy becomes "<title> (conflict)"). Runs on app start and stop, ~2 s after leaving an edited note, 2 min after the last edit, and on pull-to-refresh.
 - `ui/EditorState.kt`: the note as blocks (Text, Check, Image, Table) and back to Markdown. The tests in `app/src/test` guard the round trip.
-- `ui/Editor.kt`: block composables, in-place Markdown styling (`MarkdownLook`, identity offsets), animated checkbox.
+- `ui/Editor.kt`: block composables, Markdown styling (`MarkdownLook`: hides `#`, `>`, `**`, `*`, `_`, `~~`, backticks on screen via an offset mapping; the stored text keeps them), animated checkbox.
+- Format buttons with no selection set a pending style that wraps the next typed text (`EditorState.applyPending`); `app/src/test/.../HiddenMarkdownTest.kt` covers the mapping and these edits.
 - `ui/MainScreen.kt`: panel layout and animations (hideable note list; notebook panel pushes and scales the content).
 - `ui/NoteList.kt`, `ui/NotebookPanel.kt`, `ui/EditorPane.kt`, `ui/SettingsSheet.kt`.
 

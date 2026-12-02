@@ -191,20 +191,33 @@ class SyncEngine(
                         } else store.purgeNote(meta.id)
                     }
                     else -> {
-                        val remoteChanged = r.version != meta.driveVersion
+                        // Drive bumps `version` for server-side metadata changes too, so content is
+                        // compared by md5. Notes synced before md5 was recorded fall back to version.
+                        val remoteChanged =
+                            if (r.md5 != null && meta.driveMd5 != null) r.md5 != meta.driveMd5
+                            else r.version != meta.driveVersion
                         val parent = r.parents.firstOrNull { it in folderToBook } ?: continue
                         when {
                             remoteChanged && meta.dirty -> {
                                 val text = download(r)
-                                val lines = text.split("\n").toMutableList()
-                                val first = lines.indexOfFirst { it.isNotBlank() }.coerceAtLeast(0)
-                                lines[first] = lines[first].trimEnd() + " (conflict)"
-                                store.createNote(meta.notebookId, lines.joinToString("\n"))
-                                upload(meta, force = true)
+                                if (text == store.read(meta.id)) {
+                                    // Same content on both sides: nothing to resolve.
+                                    store.markUploaded(meta.id, r.id, r.version, r.md5, parent, r.name, meta.modified)
+                                } else {
+                                    val lines = text.split("\n").toMutableList()
+                                    val first = lines.indexOfFirst { it.isNotBlank() }.coerceAtLeast(0)
+                                    lines[first] = lines[first].trimEnd() + " (conflict)"
+                                    store.createNote(meta.notebookId, lines.joinToString("\n"))
+                                    upload(meta, force = true)
+                                }
                             }
                             remoteChanged -> {
                                 val text = download(r)
-                                store.applyRemote(meta.id, text, r.version, parent, r.name, folderToBook.getValue(parent))
+                                store.applyRemote(meta.id, text, r.version, r.md5, parent, r.name, folderToBook.getValue(parent))
+                            }
+                            meta.driveMd5 == null && r.md5 != null && !meta.dirty -> {
+                                // Adopt the hash for notes synced before md5 was tracked.
+                                store.update { idx -> idx.copy(notes = idx.notes.map { if (it.id == meta.id) it.copy(driveMd5 = r.md5, driveVersion = r.version) else it }) }
                             }
                             meta.dirty -> upload(meta)
                             parent != meta.driveParent -> {
@@ -219,7 +232,7 @@ class SyncEngine(
                 if (id in seen) continue
                 val parent = r.parents.firstOrNull { it in folderToBook } ?: continue
                 val text = download(r)
-                store.importRemote(folderToBook.getValue(parent), text, r.id, r.version, parent, r.name, System.currentTimeMillis())
+                store.importRemote(folderToBook.getValue(parent), text, r.id, r.version, r.md5, parent, r.name, System.currentTimeMillis())
             }
         }
 
@@ -268,7 +281,7 @@ class SyncEngine(
                     removeParent = if (moved) meta.driveParent else null,
                 )
             }
-            store.markUploaded(meta.id, f.id, f.version, parent, name, stamp)
+            store.markUploaded(meta.id, f.id, f.version, f.md5, parent, name, stamp)
         }
 
         private fun uniqueName(meta: NoteMeta, parent: String): String {

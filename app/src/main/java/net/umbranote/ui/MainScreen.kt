@@ -41,11 +41,15 @@ fun MainScreen(vm: MainViewModel) {
         val listW: Dp = if (wide) min(360.dp, maxWidth * 0.42f) else maxWidth * 0.88f
         val panelW: Dp = min(320.dp, maxWidth * 0.8f)
 
-        val listP by animateFloatAsState(if (vm.listVisible) 1f else 0f, panelSpring(), label = "list")
-        val bookP by animateFloatAsState(if (vm.notebooksOpen) 1f else 0f, panelSpring(), label = "books")
+        // The springs overshoot a little past 0 and 1. Sizes, paddings and corner radii must not go
+        // negative (Compose throws), so the raw values only drive transforms; clamped copies drive the rest.
+        val listRaw by animateFloatAsState(if (vm.listVisible) 1f else 0f, panelSpring(), label = "list")
+        val bookRaw by animateFloatAsState(if (vm.notebooksOpen) 1f else 0f, panelSpring(), label = "books")
+        val listP = listRaw.coerceIn(0f, 1f)
+        val bookP = bookRaw.coerceAtLeast(0f)
 
         BackHandler(vm.notebooksOpen) { vm.notebooksOpen = false }
-        BackHandler(!vm.notebooksOpen && !vm.listVisible) { vm.flush(); vm.listVisible = true }
+        BackHandler(!vm.notebooksOpen && !vm.listVisible) { vm.showList() }
 
         // Everything except the notebook panel. Pushed aside and shrunk when that panel opens.
         Box(

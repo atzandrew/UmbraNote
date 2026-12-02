@@ -37,6 +37,15 @@ sealed class EBlock(val key: Long) {
     }
 }
 
+private val linePrefix = Regex("""^(#{1,6}\s|>\s?)""")
+/** Longest first, so "****" is handled as an empty bold pair rather than two italics. */
+private val emptyPairs = listOf("**", "__", "~~", "*", "_", "`")
+private val spanPatterns = mapOf(
+    "**" to Regex("""\*\*(.+?)\*\*"""),
+    "~~" to Regex("""~~(.+?)~~"""),
+    "*" to Regex("""(?<![*\w])\*(?![*\s])(.+?)(?<![*\s])\*(?![*\w])"""),
+)
+
 class EditorState(markdown: String) {
     private var nextKey = 0L
     val blocks = mutableStateListOf<EBlock>()
@@ -127,8 +136,66 @@ class EditorState(markdown: String) {
 
     private val listMarker = Regex("""^(\s*)([-*+]|(\d+)\.)\s""")
 
-    fun onTextChange(b: EBlock.Text, new: TextFieldValue) {
+    // ---- Hidden-marker housekeeping --------------------------------------
+
+    /** Bold/italic/strike pressed with nothing selected: wrap whatever is typed next. */
+    private var pendingMarker: String? = null
+    private var pendingKey: Long? = null
+    private var pendingAt = -1
+
+    private fun applyPending(key: Long, old: TextFieldValue, new: TextFieldValue): TextFieldValue {
+        val m = pendingMarker ?: return new
+        val at = pendingAt
+        if (pendingKey != key || at > old.text.length) { pendingMarker = null; return new }
+        if (new.text == old.text) {
+            if (new.selection != old.selection) pendingMarker = null
+            return new
+        }
+        val ins = new.text.length - old.text.length
+        val inserted = if (ins > 0 && new.text.startsWith(old.text.substring(0, at)) && new.text.endsWith(old.text.substring(at)))
+            new.text.substring(at, at + ins) else null
+        pendingMarker = null
+        if (inserted == null || '\n' in inserted) return new
+        fun shift(x: Int) = when { x < at -> x; x <= at + ins -> x + m.length; else -> x + 2 * m.length }
+        val text = old.text.substring(0, at) + m + inserted + m + old.text.substring(at)
+        // Typing continues before the closing marker, i.e. inside the style.
+        return TextFieldValue(
+            text,
+            TextRange(shift(new.selection.start), shift(new.selection.end)),
+            new.composition?.let { TextRange(shift(it.start).coerceAtLeast(at + m.length), shift(it.end)) },
+        )
+    }
+
+    /**
+     * One character was deleted. Markers are hidden on screen, so don't leave half of one behind:
+     * deleting into a heading or quote prefix removes the whole prefix, and a style left with no
+     * text in it loses both of its markers.
+     */
+    private fun tidyDeletion(old: TextFieldValue, new: TextFieldValue): TextFieldValue {
+        if (new.text.length != old.text.length - 1 || !new.selection.collapsed) return new
+        val d = new.selection.start
+        if (old.text.removeRange(d, d + 1) != new.text) return new
+        val ls = if (d == 0) 0 else old.text.lastIndexOf('\n', d - 1) + 1
+        val oldLine = old.text.substring(ls, old.text.indexOf('\n', ls).let { if (it < 0) old.text.length else it })
+        linePrefix.find(oldLine)?.let { p ->
+            if (d < ls + p.value.length) {
+                return TextFieldValue(old.text.removeRange(ls, ls + p.value.length), TextRange(ls))
+            }
+        }
+        for (m in emptyPairs) {
+            if (d >= m.length && new.text.startsWith(m, d) && new.text.startsWith(m, d - m.length)) {
+                return TextFieldValue(new.text.removeRange(d - m.length, d + m.length), TextRange(d - m.length))
+            }
+        }
+        return new
+    }
+
+    private fun preprocess(key: Long, old: TextFieldValue, new: TextFieldValue): TextFieldValue =
+        tidyDeletion(old, applyPending(key, old, new))
+
+    fun onTextChange(b: EBlock.Text, incoming: TextFieldValue) {
         val old = b.value
+        val new = preprocess(b.key, old, incoming)
         val pos = new.selection.start
         if (new.selection.collapsed && new.text.length == old.text.length + 1 && pos > 0 &&
             new.text[pos - 1] == '\n' && new.text.removeRange(pos - 1, pos) == old.text
@@ -151,7 +218,8 @@ class EditorState(markdown: String) {
         b.value = new
     }
 
-    fun onCheckChange(b: EBlock.Check, new: TextFieldValue) {
+    fun onCheckChange(b: EBlock.Check, incoming: TextFieldValue) {
+        val new = preprocess(b.key, b.value, incoming)
         val nl = new.text.indexOf('\n')
         if (nl < 0) { b.value = new; return }
         val before = new.text.substring(0, nl)
@@ -262,7 +330,19 @@ class EditorState(markdown: String) {
         val sel = v.selection
         val t = v.text
         val next = if (sel.collapsed) {
-            TextFieldValue(t.substring(0, sel.start) + marker + marker + t.substring(sel.start), TextRange(sel.start + marker.length))
+            val pos = sel.start
+            if (closesAt(t, pos, marker)) {
+                // Inside this style already: step past its closing marker so typing leaves it.
+                pendingMarker = null
+                TextFieldValue(t, TextRange(pos + marker.length))
+            } else {
+                // No empty "****" in the text: the next typed characters get wrapped instead.
+                val again = pendingMarker == marker && pendingKey == b.key && pendingAt == pos
+                pendingMarker = if (again) null else marker
+                pendingKey = b.key
+                pendingAt = pos
+                return
+            }
         } else {
             val s = sel.min; val e = sel.max
             val inner = t.substring(s, e)
@@ -276,6 +356,14 @@ class EditorState(markdown: String) {
             )
         }
         when (b) { is EBlock.Text -> b.value = next; is EBlock.Check -> b.value = next; else -> {} }
+    }
+
+    /** True if a [marker] span on the cursor's line ends with its closing marker at [pos]. */
+    private fun closesAt(t: String, pos: Int, marker: String): Boolean {
+        val re = spanPatterns[marker] ?: return false
+        val r = lineAt(t, pos)
+        val line = t.substring(r.first, r.last + 1)
+        return re.findAll(line).any { r.first + it.range.last + 1 - marker.length == pos }
     }
 
     fun toggleChecklist() {

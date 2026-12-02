@@ -25,6 +25,8 @@ data class NoteMeta(
     val modified: Long,
     val driveId: String? = null,
     val driveVersion: String? = null,
+    /** md5 of the content last uploaded to or downloaded from Drive. */
+    val driveMd5: String? = null,
     val driveParent: String? = null,
     val driveName: String? = null,
     /** Changed locally since the last upload. */

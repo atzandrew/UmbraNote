@@ -178,12 +178,12 @@ class NoteStore(private val dir: File) {
     }
 
     /** Content from Drive replaces the local copy (local copy was not dirty). */
-    fun applyRemote(id: String, text: String, version: String, parent: String, name: String, notebookId: String) {
+    fun applyRemote(id: String, text: String, version: String, md5: String?, parent: String, name: String, notebookId: String) {
         writeFile(id, text)
         update { idx ->
             idx.copy(notes = idx.notes.map {
                 if (it.id == id) it.withText(text).copy(
-                    notebookId = notebookId, driveVersion = version, driveParent = parent, driveName = name,
+                    notebookId = notebookId, driveVersion = version, driveMd5 = md5, driveParent = parent, driveName = name,
                     dirty = false, modified = System.currentTimeMillis(),
                 ) else it
             })
@@ -191,20 +191,20 @@ class NoteStore(private val dir: File) {
         _revisions.value = _revisions.value + (id to ((_revisions.value[id] ?: 0) + 1))
     }
 
-    fun importRemote(notebookId: String, text: String, driveId: String, version: String, parent: String, name: String, modified: Long) {
+    fun importRemote(notebookId: String, text: String, driveId: String, version: String, md5: String?, parent: String, name: String, modified: Long) {
         val meta = NoteMeta(
             id = newId(), notebookId = notebookId, created = modified, modified = modified,
-            driveId = driveId, driveVersion = version, driveParent = parent, driveName = name, dirty = false,
+            driveId = driveId, driveVersion = version, driveMd5 = md5, driveParent = parent, driveName = name, dirty = false,
         ).withText(text)
         writeFile(meta.id, text)
         update { it.copy(notes = it.notes + meta) }
     }
 
     /** Marks an upload done. Stays dirty if the note changed while uploading. */
-    fun markUploaded(id: String, driveId: String, version: String, parent: String, name: String, uploadedModified: Long) = update { idx ->
+    fun markUploaded(id: String, driveId: String, version: String, md5: String?, parent: String, name: String, uploadedModified: Long) = update { idx ->
         idx.copy(notes = idx.notes.map {
             if (it.id == id) it.copy(
-                driveId = driveId, driveVersion = version, driveParent = parent, driveName = name,
+                driveId = driveId, driveVersion = version, driveMd5 = md5, driveParent = parent, driveName = name,
                 dirty = it.dirty && it.modified != uploadedModified,
             ) else it
         })

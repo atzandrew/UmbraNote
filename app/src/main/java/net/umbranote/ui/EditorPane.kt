@@ -96,7 +96,7 @@ fun EditorPane(vm: MainViewModel, idx: Index, wide: Boolean) {
     ) {
         // Top bar
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { vm.flush(); vm.listVisible = !vm.listVisible }) {
+            IconButton(onClick = { if (vm.listVisible) { vm.flush(); vm.listVisible = false } else vm.showList() }) {
                 Icon(Icons.AutoMirrored.Outlined.ViewSidebar, "Show or hide notes", tint = c.accent)
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {

@@ -61,7 +61,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun selectNotebook(id: String) {
-        flush()
+        // The open note belongs to the old notebook: close it, so an empty notebook shows an
+        // empty editor rather than a page from somewhere else.
+        if (id != notebookId || store.note(openNoteId ?: "")?.notebookId != id) {
+            leaveCurrent()
+            openNoteId = null
+        } else flush()
         notebookId = id
         settings.update { it.copy(lastNotebook = id) }
         notebooksOpen = false
@@ -90,6 +95,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val id = openNoteId ?: return
         if (store.read(id).isBlank()) store.deleteNote(id)
         if (freshNoteId == id) freshNoteId = null
+        if (store.note(id)?.dirty == true) sync.requestSync(LEAVE_SYNC_DELAY_MS)
+    }
+
+    /** Back to the note list (narrow screens): counts as leaving the note. */
+    fun showList() {
+        flush()
+        listVisible = true
+        openNoteId?.let { id -> if (store.note(id)?.dirty == true) sync.requestSync(LEAVE_SYNC_DELAY_MS) }
     }
 
     fun onEdit(id: String, text: String) {
@@ -98,7 +111,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         saveJob = viewModelScope.launch {
             delay(500)
             flush()
-            sync.requestSync(delayMs = 15_000)
+            // Long edits still reach Drive, but not on every pause. Leaving the note syncs sooner.
+            sync.requestSync(delayMs = EDIT_SYNC_DELAY_MS)
         }
     }
 
@@ -172,4 +186,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnectDrive() = sync.disconnect()
     fun syncNow() { flush(); sync.requestSync() }
+
+    companion object {
+        const val EDIT_SYNC_DELAY_MS = 120_000L
+        const val LEAVE_SYNC_DELAY_MS = 2_000L
+    }
 }

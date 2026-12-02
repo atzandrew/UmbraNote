@@ -85,77 +85,143 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import net.umbranote.data.Md
 import java.io.File
 
-/** Styles Markdown in place: same characters, so cursor offsets map 1:1. */
-private class MarkdownLook(
+/**
+ * Styles Markdown and hides its syntax: heading, quote and inline markers (`#`, `>`, `**`, `*`, `_`,
+ * `~~`, backticks) are dropped from what is drawn, and the offset mapping skips over them. The text
+ * itself (and so the saved Markdown) keeps every character. Bullets show as "•".
+ *
+ * Where hidden markers collapse to one visible position, the cursor lands inside the formatting:
+ * after an opening marker or line prefix, before a closing marker.
+ */
+internal class MarkdownLook(
     private val c: UmbraColors,
     private val base: TextUnit,
     private val titleLine: Boolean,
+    private val inlineOnly: Boolean = false,
 ) : VisualTransformation {
-    override fun filter(text: AnnotatedString) = TransformedText(style(text.text), OffsetMapping.Identity)
+    private var lastIn: String? = null
+    private var lastOut: TransformedText? = null
 
-    private val heading = Regex("""^(#{1,6})\s""")
-    private val bullet = Regex("""^(\s*)([-*+])\s""")
-    private val numbered = Regex("""^(\s*)(\d+\.)\s""")
-    private val inline = listOf(
-        Regex("""\*\*(.+?)\*\*""") to SpanStyle(fontWeight = FontWeight.Bold),
-        Regex("""__(.+?)__""") to SpanStyle(fontWeight = FontWeight.Bold),
-        Regex("""(?<![*\w])\*(?!\*)(.+?)(?<!\*)\*(?![*\w])""") to SpanStyle(fontStyle = FontStyle.Italic),
-        Regex("""(?<![_\w])_(?!_)(.+?)(?<!_)_(?![_\w])""") to SpanStyle(fontStyle = FontStyle.Italic),
-        Regex("""~~(.+?)~~""") to SpanStyle(textDecoration = TextDecoration.LineThrough),
-    )
-    private val code = Regex("""`([^`]+)`""")
+    override fun filter(text: AnnotatedString): TransformedText {
+        if (text.text == lastIn) return lastOut!!
+        return render(text.text).also { lastIn = text.text; lastOut = it }
+    }
 
-    fun style(src: String): AnnotatedString {
-        // Bullets show as "•" (same length, so offsets stay identical).
-        val shown = StringBuilder(src)
-        val marker = SpanStyle(color = c.muted)
+    fun render(src: String): TransformedText {
+        val n = src.length
+        val hidden = BooleanArray(n)
+        val after = BooleanArray(n) // hidden char whose collapsed position should map past it
+        val shownChars = src.toCharArray()
         val spans = mutableListOf<Triple<SpanStyle, Int, Int>>()
+
+        fun hide(from: Int, to: Int, preferAfter: Boolean) {
+            for (k in from until to) { hidden[k] = true; after[k] = preferAfter }
+        }
+
         var start = 0
         src.split('\n').forEachIndexed { i, line ->
             val end = start + line.length
-            val h = heading.find(line)
-            when {
-                i == 0 && titleLine -> {
-                    spans += Triple(SpanStyle(fontSize = base * 1.55f, fontWeight = FontWeight.Bold), start, end)
-                    h?.let { spans += Triple(marker.copy(fontSize = base * 0.9f), start, start + it.value.length) }
-                }
-                h != null -> {
-                    val f = when (h.groupValues[1].length) { 1 -> 1.4f; 2 -> 1.25f; 3 -> 1.12f; else -> 1.04f }
-                    spans += Triple(SpanStyle(fontSize = base * f, fontWeight = FontWeight.Bold), start, end)
-                    spans += Triple(marker.copy(fontSize = base * 0.85f), start, start + h.value.length)
-                }
-                line.startsWith(">") -> spans += Triple(SpanStyle(color = c.muted, fontStyle = FontStyle.Italic), start, end)
-                else -> {
-                    bullet.find(line)?.let {
-                        val at = start + it.groupValues[1].length
-                        shown.setCharAt(at, '•')
-                        spans += Triple(SpanStyle(color = c.accent, fontWeight = FontWeight.Bold), at, at + 1)
-                    } ?: numbered.find(line)?.let {
-                        val at = start + it.groupValues[1].length
-                        spans += Triple(SpanStyle(color = c.accent), at, at + it.groupValues[2].length)
+            if (!inlineOnly) {
+                val h = heading.find(line)
+                when {
+                    i == 0 && titleLine -> {
+                        spans += Triple(SpanStyle(fontSize = base * TITLE_SCALE, fontWeight = FontWeight.Bold), start, end)
+                        h?.let { hide(start, start + it.value.length, true) }
+                    }
+                    h != null -> {
+                        spans += Triple(SpanStyle(fontSize = base * headingScale(h.groupValues[1].length), fontWeight = FontWeight.Bold), start, end)
+                        hide(start, start + h.value.length, true)
+                    }
+                    quote.find(line) != null -> {
+                        val q = quote.find(line)!!
+                        hide(start, start + q.value.length, true)
+                        spans += Triple(SpanStyle(color = c.muted, fontStyle = FontStyle.Italic), start, end)
+                    }
+                    else -> {
+                        bullet.find(line)?.let {
+                            val at = start + it.groupValues[1].length
+                            shownChars[at] = '•'
+                            spans += Triple(SpanStyle(color = c.accent, fontWeight = FontWeight.Bold), at, at + 1)
+                        } ?: numbered.find(line)?.let {
+                            val at = start + it.groupValues[1].length
+                            spans += Triple(SpanStyle(color = c.accent), at, at + it.groupValues[2].length)
+                        }
                     }
                 }
             }
-            for ((re, st) in inline) re.findAll(line).forEach { m ->
-                val s = start + m.range.first; val e = start + m.range.last + 1
-                val inner = m.groups[1]!!.range
-                spans += Triple(st, s, e)
-                spans += Triple(marker, s, start + inner.first)
-                spans += Triple(marker, start + inner.last + 1, e)
-            }
+            // Inline markers. Code first; its contents are literal. Then the rest, first match wins.
+            val claimed = BooleanArray(line.length)
             code.findAll(line).forEach { m ->
-                spans += Triple(SpanStyle(fontFamily = FontFamily.Monospace, background = c.faint), start + m.range.first, start + m.range.last + 1)
+                val s = m.range.first; val e = m.range.last + 1
+                for (k in s until e) claimed[k] = true
+                hide(start + s, start + s + 1, true)
+                hide(start + e - 1, start + e, false)
+                spans += Triple(SpanStyle(fontFamily = FontFamily.Monospace, background = c.faint), start + s, start + e)
+            }
+            for ((re, len, st) in inline) re.findAll(line).forEach { m ->
+                val s = m.range.first; val e = m.range.last + 1
+                val markers = (s until s + len) + (e - len until e)
+                // Markers already used (by code or an earlier match) can't be reused.
+                if (markers.any { claimed[it] }) return@forEach
+                markers.forEach { claimed[it] = true }
+                hide(start + s, start + s + len, true)
+                hide(start + e - len, start + e, false)
+                spans += Triple(st, start + s, start + e)
             }
             start = end + 1
         }
-        return buildAnnotatedString {
-            append(shown.toString())
-            spans.forEach { (s, a, b) -> if (a < b) addStyle(s, a, b) }
+
+        // Offset maps. o2t: every original offset to its drawn offset (hidden chars collapse).
+        val o2t = IntArray(n + 1)
+        var t = 0
+        for (o in 0..n) { o2t[o] = t; if (o < n && !hidden[o]) t++ }
+        val tLen = t
+        // t2o: leftmost original offset by default, i.e. before a hidden run ...
+        val t2o = IntArray(tLen + 1) { -1 }
+        for (o in 0..n) if (t2o[o2t[o]] == -1) t2o[o2t[o]] = o
+        // ... but past runs that end with an opening marker or line prefix.
+        var r = 0
+        while (r < n) {
+            if (!hidden[r]) { r++; continue }
+            var e = r
+            while (e < n && hidden[e]) e++
+            if (after[e - 1]) t2o[o2t[r]] = e
+            r = e
         }
+
+        val shown = buildString(tLen) { for (o in 0 until n) if (!hidden[o]) append(shownChars[o]) }
+        val styled = buildAnnotatedString {
+            append(shown)
+            spans.forEach { (st, a, b) -> val ta = o2t[a]; val tb = o2t[b]; if (ta < tb) addStyle(st, ta, tb) }
+        }
+        val mapping = object : OffsetMapping {
+            override fun originalToTransformed(offset: Int) = o2t[offset.coerceIn(0, n)]
+            override fun transformedToOriginal(offset: Int) = t2o[offset.coerceIn(0, tLen)]
+        }
+        return TransformedText(styled, mapping)
+    }
+
+    companion object {
+        const val TITLE_SCALE = 1.55f
+        fun headingScale(level: Int) = when (level) { 1 -> 1.4f; 2 -> 1.25f; 3 -> 1.12f; else -> 1.04f }
+
+        private val heading = Regex("""^(#{1,6})\s""")
+        private val quote = Regex("""^>\s?""")
+        private val bullet = Regex("""^(\s*)([-*+])\s""")
+        private val numbered = Regex("""^(\s*)(\d+\.)\s""")
+        private val code = Regex("""`([^`]+)`""")
+        private val inline = listOf(
+            Triple(Regex("""\*\*(.+?)\*\*"""), 2, SpanStyle(fontWeight = FontWeight.Bold)),
+            Triple(Regex("""__(.+?)__"""), 2, SpanStyle(fontWeight = FontWeight.Bold)),
+            Triple(Regex("""~~(.+?)~~"""), 2, SpanStyle(textDecoration = TextDecoration.LineThrough)),
+            Triple(Regex("""(?<![*\w])\*(?![*\s])(.+?)(?<![*\s])\*(?![*\w])"""), 1, SpanStyle(fontStyle = FontStyle.Italic)),
+            Triple(Regex("""(?<![_\w])_(?![_\s])(.+?)(?<![_\s])_(?![_\w])"""), 1, SpanStyle(fontStyle = FontStyle.Italic)),
+        )
     }
 }
 
@@ -169,12 +235,21 @@ fun NoteEditor(
 ) {
     val c = LocalUmbra.current
     val t = LocalUmbraType.current
-    val base = TextStyle(color = c.text, fontSize = t.size, fontFamily = t.family, lineHeight = 1.45.em)
+    // No fixed lineHeight: it would force every line (titles and headings too) to the body
+    // line height, so big text overlapped when wrapped and the cursor never grew with it.
+    val base = TextStyle(color = c.text, fontSize = t.size, fontFamily = t.family)
 
     LaunchedEffect(state) {
         snapshotFlow { state.toMarkdown() }.drop(1).collect(onChange)
     }
-    LaunchedEffect(state) { if (autoFocus) state.focusFirst() }
+    LaunchedEffect(state) {
+        if (autoFocus) {
+            // Let the new-note entrance settle first, so the keyboard doesn't open (and resize the
+            // pane) while the page is still sliding and scaling in.
+            delay(320)
+            state.focusFirst()
+        }
+    }
 
     val scroll = rememberScrollState()
     Column(
@@ -221,10 +296,12 @@ private fun TextBlock(state: EditorState, b: EBlock.Text, base: TextStyle, isTit
     val c = LocalUmbra.current
     val fr = rememberBlockFocus(state, b.key)
     val look = remember(c, base.fontSize, isTitle) { MarkdownLook(c, base.fontSize, isTitle) }
+    // An empty title has no characters to carry the title size, so the cursor would be body sized.
+    val style = if (isTitle && b.value.text.isEmpty()) base.copy(fontSize = base.fontSize * MarkdownLook.TITLE_SCALE, fontWeight = FontWeight.Bold) else base
     BasicTextField(
         value = b.value,
         onValueChange = { state.onTextChange(b, it) },
-        textStyle = base,
+        textStyle = style,
         cursorBrush = SolidColor(c.accent),
         visualTransformation = look,
         modifier = Modifier
@@ -242,12 +319,13 @@ private fun CheckBlock(state: EditorState, b: EBlock.Check, base: TextStyle) {
     val c = LocalUmbra.current
     val fr = rememberBlockFocus(state, b.key)
     val textColor by animateColorAsState(if (b.checked) c.muted else c.text, tween(220), label = "checkText")
+    val look = remember(c, base.fontSize) { MarkdownLook(c, base.fontSize, titleLine = false, inlineOnly = true) }
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.Top) {
         AnimatedCheck(
             checked = b.checked,
             onToggle = { state.toggleCheck(b) },
             modifier = Modifier.padding(top = with(androidx.compose.ui.platform.LocalDensity.current) {
-                ((base.fontSize.toPx() * 1.45f - 22.dp.toPx()) / 2f).coerceAtLeast(0f).toDp()
+                ((base.fontSize.toPx() * 1.2f - 22.dp.toPx()) / 2f).coerceAtLeast(0f).toDp()
             }),
         )
         Spacer(Modifier.width(10.dp))
@@ -256,6 +334,7 @@ private fun CheckBlock(state: EditorState, b: EBlock.Check, base: TextStyle) {
             onValueChange = { state.onCheckChange(b, it) },
             textStyle = base.copy(color = textColor, textDecoration = if (b.checked) TextDecoration.LineThrough else null),
             cursorBrush = SolidColor(c.accent),
+            visualTransformation = look,
             modifier = Modifier
                 .weight(1f)
                 .focusRequester(fr)
